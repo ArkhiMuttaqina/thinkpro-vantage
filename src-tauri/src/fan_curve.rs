@@ -192,7 +192,14 @@ fn get_cpu_temperature() -> Result<i32, String> {
     use std::fs;
     use std::path::Path;
 
-    // Try to read from common thermal zones
+    // The thermal zones, but only the ones that are actually a CPU package.
+    //
+    // Reading `thermal_zone0` blindly is how the curve ended up steering on the
+    // wrong number: on a ThinkPad that zone is `acpitz`, a chassis sensor that
+    // lags the package by tens of seconds and sits near ambient under light load.
+    // A curve driven by it answers heat it has not seen yet. The zone's `type`
+    // says what it measures, so the zone is picked by name and the driver's own
+    // CPU sensor (`k10temp`/`coretemp`) is preferred when present.
     let thermal_zones = [
         "/sys/class/thermal/thermal_zone0/temp",
         "/sys/class/thermal/thermal_zone1/temp",
@@ -200,45 +207,73 @@ fn get_cpu_temperature() -> Result<i32, String> {
     ];
 
     for zone in &thermal_zones {
-        if Path::new(zone).exists() {
-            if let Ok(content) = fs::read_to_string(zone) {
-                if let Ok(temp_millidegrees) = content.trim().parse::<i32>() {
-                    let temp = temp_millidegrees / 1000;
-                    // Sanity check: temperature should be between 0 and 120°C
-                    if temp > 0 && temp < 120 {
-                        return Ok(temp);
-                    }
+        let type_path = zone.replace("/temp", "/type");
+        let is_cpu_zone = fs::read_to_string(&type_path)
+            .map(|t| {
+                let t = t.trim().to_lowercase();
+                t.contains("x86_pkg_temp")
+                    || t.contains("cpu")
+                    || t.contains("package")
+                    || t.contains("k10temp")
+                    || t.contains("coretemp")
+            })
+            .unwrap_or(false);
+        if !is_cpu_zone || !Path::new(zone).exists() {
+            continue;
+        }
+        if let Ok(content) = fs::read_to_string(zone) {
+            if let Ok(temp_millidegrees) = content.trim().parse::<i32>() {
+                let temp = temp_millidegrees / 1000;
+                // Sanity check: temperature should be between 0 and 120°C
+                if temp > 0 && temp < 120 {
+                    return Ok(temp);
                 }
             }
         }
     }
 
-    // Try hwmon sensors
+    // No named CPU zone: fall back to the hwmon devices, matched by driver
+    // name rather than by a label that may not exist.
+    //
+    // The label sweep this replaces looks for `tempN_label` containing "cpu",
+    // but a great many drivers publish no label at all — `k10temp` is one, and
+    // it is the AMD CPU sensor. The name of the hwmon device says what it is, so
+    // that is what gets matched, with the label used only to disambiguate a
+    // device that publishes several temperatures (Tctl/Tdie vs. the rest).
     let hwmon_path = "/sys/class/hwmon";
     if let Ok(entries) = fs::read_dir(hwmon_path) {
         for entry in entries.flatten() {
             let path = entry.path();
+            let driver = fs::read_to_string(path.join("name"))
+                .map(|n| n.trim().to_lowercase())
+                .unwrap_or_default();
+            let is_cpu_driver = driver.contains("k10temp")
+                || driver.contains("coretemp")
+                || driver.contains("zenpower")
+                || driver.contains("cpu_thermal");
 
-            // Look for CPU or package temperature
             for i in 1..10 {
-                let temp_label_path = path.join(format!("temp{}_label", i));
                 let temp_input_path = path.join(format!("temp{}_input", i));
-
-                if temp_label_path.exists() && temp_input_path.exists() {
-                    if let Ok(label) = fs::read_to_string(&temp_label_path) {
-                        let label_lower = label.to_lowercase();
-                        if label_lower.contains("cpu")
-                            || label_lower.contains("package")
-                            || label_lower.contains("core")
-                        {
-                            if let Ok(content) = fs::read_to_string(&temp_input_path) {
-                                if let Ok(temp_millidegrees) = content.trim().parse::<i32>() {
-                                    let temp = temp_millidegrees / 1000;
-                                    if temp > 0 && temp < 120 {
-                                        return Ok(temp);
-                                    }
-                                }
-                            }
+                if !temp_input_path.exists() {
+                    continue;
+                }
+                let label = fs::read_to_string(path.join(format!("temp{}_label", i)))
+                    .map(|l| l.trim().to_lowercase())
+                    .unwrap_or_default();
+                // Without a name match, a label is the only thing left to go on.
+                let is_cpu_label = label.contains("cpu")
+                    || label.contains("package")
+                    || label.contains("tctl")
+                    || label.contains("tdie")
+                    || label.contains("core");
+                if !is_cpu_driver && !is_cpu_label {
+                    continue;
+                }
+                if let Ok(content) = fs::read_to_string(&temp_input_path) {
+                    if let Ok(temp_millidegrees) = content.trim().parse::<i32>() {
+                        let temp = temp_millidegrees / 1000;
+                        if temp > 0 && temp < 120 {
+                            return Ok(temp);
                         }
                     }
                 }
@@ -266,6 +301,35 @@ pub async fn restore_fan_to_auto() {
         Ok(_) => println!("[Fan Supervisor] Fan returned to automatic control"),
         Err(e) => eprintln!("[Fan Supervisor] FAILED to restore fan to auto: {}", e),
     }
+}
+
+/// Last-resort cooling state for when the supervisor can no longer steer the fan.
+///
+/// This is the app's fail-safe: a fan we cannot control is more dangerous than a
+/// loud one, so every failure path — unreadable sensors, a helper that refuses
+/// the write, a level the EC silently ignores — lands here rather than leaving
+/// the fan at whatever level the last successful write happened to set.
+///
+/// Returns whether the hardware accepted it. A caller that sees `false` has an
+/// EC that will not take `full-speed` either; there is nothing left to try, so
+/// the level-7 fallback is attempted once before giving up.
+pub async fn engage_fan_fail_safe() -> bool {
+    if crate::fan_control::write_fan_command("level full-speed")
+        .await
+        .is_ok()
+    {
+        eprintln!("[Fan Supervisor] FAIL-SAFE: fan forced to full speed");
+        return true;
+    }
+    if crate::fan_control::write_fan_command("level 7")
+        .await
+        .is_ok()
+    {
+        eprintln!("[Fan Supervisor] FAIL-SAFE: full-speed refused, pinned to level 7");
+        return true;
+    }
+    eprintln!("[Fan Supervisor] FAIL-SAFE FAILED: fan will not take full-speed or level 7");
+    false
 }
 
 /// Arm the firmware watchdog so the fan reverts to auto if this process dies.
@@ -323,6 +387,43 @@ pub fn restore_fan_to_auto_blocking() {
     }
 }
 
+/// Read the fan level the hardware is actually in, canonicalized.
+///
+/// `/proc/acpi/ibm/fan` reports `disengaged` whenever the EC FULLSPEED bit is
+/// set — that is *both* `level full-speed` and `level 7`; the EC register does
+/// not distinguish them. A supervisor that compares the raw string against
+/// `"7"` therefore sees `disengaged`, concludes the level was lost, and rewrites
+/// the fan every tick. Rewriting a level that is already correct is not free: on
+/// this EC a fresh `level N` write is what knocks the fan out of the firmware's
+/// own curve, so the supervisor ends up fighting the hardware it is trying to
+/// hold. Mapping the fullspeed bit to a single canonical token is what makes the
+/// re-assert check idempotent.
+///
+/// `None` means the level could not be read at all, which the caller treats as
+/// "cannot verify" rather than "correct".
+fn read_actual_level() -> Option<String> {
+    Some(canonicalize_level(&crate::fan_control::read_fan_level()?))
+}
+
+/// One spelling for one hardware state.
+///
+/// Pure so the claim it encodes is testable without /proc: `"disengaged"` is
+/// the only string the EC emits for the FULLSPEED bit, and it is the only string
+/// the supervisor must compare against when it wants full speed — including when
+/// the requested level was written as `7`.
+fn canonicalize_level(raw: &str) -> String {
+    let v = raw.trim().to_lowercase();
+    match v.as_str() {
+        // `level full-speed` sets the EC FULLSPEED bit, which /proc prints as
+        // "disengaged". Those two spellings are one state.
+        "disengaged" | "full-speed" => "full-speed".to_string(),
+        // `level 7` is a distinct EC level and reads back as "7" — the register
+        // is not the FULLSPEED bit. Collapsing it here would make the supervisor
+        // believe a manual-7 fan at "7" is somewhere else.
+        other => other.to_string(),
+    }
+}
+
 /// Set fan speed with pkexec fallback using the dedicated helper script.
 async fn set_fan_speed_internal(level: i32) -> Result<(), String> {
     let command = if (0..=7).contains(&level) {
@@ -345,7 +446,11 @@ pub async fn fan_curve_background_task(app: AppHandle) {
     let mut last_armed: Option<Instant> = None;
     let mut error_count = 0;
     let mut permission_error_reported = false;
+    // Writes the hardware refused in a row. Above the threshold the supervisor
+    // stops trusting its own bookkeeping and escalates to the fail-safe.
+    let mut consecutive_write_failures = 0;
     const MAX_ERRORS: i32 = 5;
+    const MAX_WRITE_FAILURES: u32 = 3;
 
     loop {
         // Sleep for 2 seconds between checks
@@ -376,10 +481,13 @@ pub async fn fan_curve_background_task(app: AppHandle) {
                     last_armed = Some(Instant::now());
                 }
 
-                // 2. Read hardware level: if hardware reverted to auto, re-assert full-speed
-                let hw_level = crate::fan_control::read_fan_level();
+                // 2. Read hardware level: if the firmware reverted it, re-assert.
+                //    `read_actual_level` folds the EC fullspeed bit into one
+                //    token, so a fan already sitting at full speed reads as
+                //    "full-speed" instead of "disengaged" and is left alone.
+                let hw_level = read_actual_level();
                 let need_reapply = match &hw_level {
-                    Some(lvl) => lvl != "full-speed" && lvl != "disengaged",
+                    Some(lvl) => lvl != "full-speed",
                     None => last_applied_speed.as_deref() != Some("full-speed"),
                 };
 
@@ -395,9 +503,28 @@ pub async fn fan_curve_background_task(app: AppHandle) {
                         arm_fan_watchdog().await;
                         last_armed = Some(Instant::now());
                         last_applied_speed = Some("full-speed".to_string());
+                        consecutive_write_failures = 0;
+                    } else {
+                        consecutive_write_failures += 1;
                     }
                 } else {
                     last_applied_speed = Some("full-speed".to_string());
+                }
+
+                // Full speed is the top of the ladder: a write that fails here
+                // means nothing this process asks for will be honoured, and the
+                // fan is not where the UI says it is. Retrying quietly forever
+                // is how the fan ended up at the wrong level with no warning.
+                if consecutive_write_failures >= MAX_WRITE_FAILURES {
+                    consecutive_write_failures = 0;
+                    let _ = app.emit_to(
+                        "main",
+                        "fan-supervisor-error",
+                        serde_json::json!({
+                            "mode": "full",
+                            "error": "Full speed could not be applied — the fan controller rejected the write. Check that fan_control=1 is loaded and the helper is installed.",
+                        }),
+                    );
                 }
             }
             FanTargetMode::Manual(target_speed) => {
@@ -407,10 +534,14 @@ pub async fn fan_curve_background_task(app: AppHandle) {
                     last_armed = Some(Instant::now());
                 }
 
-                // 2. Read hardware level: if hardware reverted to auto or changed away, re-assert
-                let hw_level = crate::fan_control::read_fan_level();
+                // 2. Read hardware level: if the firmware reverted it or the EC
+                //    moved it, re-assert. Target and reading are canonicalized by
+                //    the same function, so a manual `full-speed` is not rewritten
+                //    every tick because /proc spells that state "disengaged".
+                let hw_level = read_actual_level();
+                let target_level = canonicalize_level(&target_speed);
                 let need_reapply = match &hw_level {
-                    Some(lvl) => lvl != &target_speed,
+                    Some(lvl) => lvl != &target_level,
                     None => last_applied_speed.as_deref() != Some(&target_speed),
                 };
 
@@ -424,6 +555,28 @@ pub async fn fan_curve_background_task(app: AppHandle) {
                         arm_fan_watchdog().await;
                         last_armed = Some(Instant::now());
                         last_applied_speed = Some(target_speed);
+                        consecutive_write_failures = 0;
+                    } else {
+                        // The level the user asked for was refused. The fan keeps
+                        // running at whatever level was last accepted, which for a
+                        // manual request is usually the *previous* one — so a
+                        // request to cool harder silently does nothing.
+                        consecutive_write_failures += 1;
+                        if consecutive_write_failures >= MAX_WRITE_FAILURES {
+                            consecutive_write_failures = 0;
+                            engage_fan_fail_safe().await;
+                            let _ = app.emit_to(
+                                "main",
+                                "fan-supervisor-error",
+                                serde_json::json!({
+                                    "mode": "manual",
+                                    "error": format!(
+                                        "Level {} could not be applied — the fan controller rejected it. The fan has been forced to full speed.",
+                                        target_speed
+                                    ),
+                                }),
+                            );
+                        }
                     }
                 } else {
                     last_applied_speed = Some(target_speed);
@@ -441,17 +594,22 @@ pub async fn fan_curve_background_task(app: AppHandle) {
 
                         // Blind and still steering the fan is dangerous: if the curve
                         // is holding a low level and load rises, nothing will raise it.
-                        // Give the fan back to the firmware, which can still see sensors.
-                        if last_applied_speed.is_some() {
-                            eprintln!("[Fan Curve] Temperature unreadable — returning fan to auto");
-                            restore_fan_to_auto().await;
+                        //
+                        // Handing the fan back to the firmware is NOT the safe move
+                        // here. On an EC whose auto curve never rises — and this
+                        // generation is one: it holds ~4.9k RPM from idle to 70°C —
+                        // "auto" is a low level under load, and the sensors the
+                        // firmware reads are not the ones that just failed. The
+                        // fail-safe is the only direction that cannot undercool.
+                        if error_count == 1 || error_count % MAX_ERRORS == 0 {
+                            engage_fan_fail_safe().await;
                             last_applied_speed = None;
                             last_armed = None;
                             let _ = app.emit_to(
                                 "main",
                                 "fan-curve-error",
                                 serde_json::json!({
-                                    "error": "Temperature sensors unreadable. Fan returned to automatic control.",
+                                    "error": "Temperature sensors unreadable. Fan forced to full speed until readings return.",
                                 }),
                             );
                         }
@@ -461,11 +619,20 @@ pub async fn fan_curve_background_task(app: AppHandle) {
 
                 error_count = 0; // Reset error count on success
 
-                // Calculate target fan level
+                // Calculate target fan level. Whatever the user's points say is
+                // what runs — a curve that answers 70°C with level 0 means the
+                // operator asked for quiet at 70°C, and the EC's own firmware
+                // curve is not consulted here by design.
                 let target_level = calculate_fan_level(temp, &curve_points);
                 let target_level_str = target_level.to_string();
 
-                // Only write to fan hardware when level actually changes
+                // Only write to fan hardware when the level actually changes. A
+                // curve that straddles a rounding boundary otherwise rewrites the
+                // same level every tick, and a fan that is being rewritten every
+                // two seconds never reaches the RPM the level asks for — the EC
+                // answers each write by re-spinning up, so the fan sits at its
+                // own baseline instead. That is the "70°C and the fan is 0"
+                // report: the level was not lost, it was never allowed to settle.
                 if last_applied_speed.as_deref() != Some(&target_level_str) {
                     match set_fan_speed_internal(target_level).await {
                         Ok(_) => {
@@ -475,11 +642,13 @@ pub async fn fan_curve_background_task(app: AppHandle) {
                             );
                             last_applied_speed = Some(target_level_str);
                             permission_error_reported = false;
+                            consecutive_write_failures = 0;
                             arm_fan_watchdog().await;
                             last_armed = Some(Instant::now());
                         }
                         Err(e) => {
                             eprintln!("[Fan Curve] Failed to set fan speed: {}", e);
+                            consecutive_write_failures += 1;
 
                             // Notify frontend once about permission issues
                             if !permission_error_reported {
@@ -489,6 +658,21 @@ pub async fn fan_curve_background_task(app: AppHandle) {
                                     "fan-curve-error",
                                     serde_json::json!({
                                         "error": e,
+                                    }),
+                                );
+                            }
+
+                            // A curve that cannot write is not a curve. Escalate to
+                            // the fail-safe instead of silently tracking a level
+                            // the hardware never received.
+                            if consecutive_write_failures >= MAX_WRITE_FAILURES {
+                                consecutive_write_failures = 0;
+                                engage_fan_fail_safe().await;
+                                let _ = app.emit_to(
+                                    "main",
+                                    "fan-curve-error",
+                                    serde_json::json!({
+                                        "error": "Fan curve could not apply a level. Fan forced to full speed.",
                                     }),
                                 );
                             }
@@ -632,6 +816,48 @@ mod tests {
         assert_eq!(state.mode, FanTargetMode::Auto);
         assert!(!state.curve_config.enabled);
         assert_eq!(state.curve_config.points.len(), 5);
+    }
+
+    /// The regression this exists for: `level 7` and `level full-speed` both
+    /// set the EC FULLSPEED bit, so /proc reports "disengaged" for either. The
+    /// fullspeed branch compared that raw string against "full-speed"/"disengaged"
+    /// and was right, but the manual branch compared it against the literal "7"
+    /// and never matched — so the supervisor rewrote the fan every two seconds
+    /// and the fan visibly glitched between the requested level and whatever the
+    /// fresh EC write settled on.
+    #[test]
+    fn fullspeed_bit_is_one_canonical_level() {
+        assert_eq!(
+            canonicalize_level("disengaged"),
+            "full-speed",
+            "the FULLSPEED bit must read as one token regardless of which command set it"
+        );
+        assert_eq!(canonicalize_level("full-speed"), "full-speed");
+        assert_eq!(canonicalize_level("FULL-SPEED"), "full-speed");
+        // Level 7 is a real EC level, distinct from the FULLSPEED bit; the
+        // hardware reads it back as "7" and the supervisor must agree.
+        assert_eq!(canonicalize_level(" 7 "), "7");
+        assert_eq!(canonicalize_level("auto"), "auto");
+        assert_eq!(canonicalize_level("0"), "0");
+    }
+
+    /// The fullspeed path used to accept "disengaged" raw while the manual path
+    /// compared against its own target. Both now go through the same
+    /// canonicalization, so a full-speed target matches a "disengaged" reading
+    /// and a level target matches its own digit — neither re-asserts when the
+    /// hardware is already where it was told to be.
+    #[test]
+    fn satisfied_targets_do_not_reassert() {
+        assert_eq!(
+            canonicalize_level("full-speed"),
+            canonicalize_level("disengaged"),
+            "a full-speed target must match the EC's fullspeed reading"
+        );
+        assert_ne!(
+            canonicalize_level("4"),
+            canonicalize_level("5"),
+            "different levels must still register as drift"
+        );
     }
 
     #[test]

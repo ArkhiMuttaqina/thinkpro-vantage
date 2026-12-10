@@ -169,25 +169,33 @@ fn shell(label: &str, command: &str) -> Remedy {
 /// State a configuration warning deserves, and how to describe it.
 fn config_finding(warning: &ConfigWarning) -> Finding {
     let location = format!("{}:{}", warning.path, warning.line);
+    let dropin_path = format!("/{}", super::writer::DROPIN_FILE);
     match &warning.replacement {
-        Some(next) => finding(
-            "tlp.config.renamed",
-            &format!("{} was renamed", warning.key),
-            CheckState::Problem,
-            format!(
-                "TLP no longer reads {}. The value on {} is ignored until the line uses {}.",
-                warning.key, location, next
-            ),
-            vec![location.clone()],
-            Some(Remedy {
-                kind: RemedyKind::Manual,
-                label: "Edit the line".to_string(),
-                value: format!(
-                    "Line {} of {}: replace {} with {}.",
-                    warning.line, warning.path, warning.key, next
+        Some(next) => {
+            let remedy = if warning.path == dropin_path {
+                action("Migrate app config", "power_migrate_dropin")
+            } else {
+                Remedy {
+                    kind: RemedyKind::Manual,
+                    label: "Edit the line".to_string(),
+                    value: format!(
+                        "Line {} of {}: replace {} with {}.",
+                        warning.line, warning.path, warning.key, next
+                    ),
+                }
+            };
+            finding(
+                "tlp.config.renamed",
+                &format!("{} was renamed", warning.key),
+                CheckState::Problem,
+                format!(
+                    "TLP no longer reads {}. The value on {} is ignored until the line uses {}.",
+                    warning.key, location, next
                 ),
-            }),
-        ),
+                vec![location.clone()],
+                Some(remedy),
+            )
+        }
         None => {
             let deprecated = warning.message.contains("deprecated");
             finding(
@@ -802,6 +810,27 @@ mod tests {
             .expect("remedy")
             .value
             .contains("CPU_ENERGY_PERF_POLICY_ON_AC"));
+    }
+
+    #[test]
+    fn renamed_keys_in_app_dropin_offer_one_click_migration_action() {
+        let mut probe = inputs();
+        probe.config_warnings = vec![ConfigWarning {
+            key: "CPU_BOOST_ON_AC".to_string(),
+            message: "renamed to CPU_BOOST_ON_PRF".to_string(),
+            replacement: Some("CPU_BOOST_ON_PRF".to_string()),
+            path: "/etc/tlp.d/99-thinkpro-vantage.conf".to_string(),
+            line: 9,
+        }];
+        let diagnosis = evaluate(&probe);
+        let finding = diagnosis
+            .findings
+            .iter()
+            .find(|f| f.id == "tlp.config.renamed")
+            .expect("renamed finding");
+        let remedy = finding.remedy.as_ref().expect("remedy");
+        assert_eq!(remedy.kind, RemedyKind::Action);
+        assert_eq!(remedy.value, "power_migrate_dropin");
     }
 
     #[test]

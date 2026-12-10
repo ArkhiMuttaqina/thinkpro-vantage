@@ -43,6 +43,19 @@ export function setupFanControl() {
       setState('lastFanSpeedSet', sp);
       updateUIFromFanLevel(sp);
     });
+
+    // Supervisor escalations: the requested level could not be applied. The
+    // badge must stop claiming the mode is active, because the hardware is not
+    // in it — a stale "MAX" is how the fan read 0 RPM while the UI said full.
+    window.__TAURI__.event.listen('fan-supervisor-error', (event) => {
+      const message = event.payload?.error;
+      if (!message) {
+        return;
+      }
+      showStatus(message, 'error');
+      setState('lastFanSpeedSet', null);
+      elements.currentMode.textContent = 'FAILED';
+    });
   }
 }
 
@@ -206,6 +219,24 @@ function updateFanDisplay(fans) {
     });
 }
 
+/**
+ * One spelling for one hardware state.
+ *
+ * /proc/acpi/ibm/fan prints "disengaged" for the EC FULLSPEED bit no matter
+ * which command set it, so the UI cannot tell `level full-speed` from
+ * `level 7` — and it must not try. Anything that compares a reading against a
+ * target goes through here.
+ */
+export function canonicalFanLevel(value) {
+  const v = String(value ?? '')
+    .trim()
+    .toLowerCase();
+  if (v === 'disengaged' || v === 'full-speed' || v === 'full' || v === 'max') {
+    return 'full-speed';
+  }
+  return v;
+}
+
 function updateUIFromFanLevel(level) {
   const currentMode = getState('currentFanMode');
 
@@ -214,17 +245,17 @@ function updateUIFromFanLevel(level) {
     return;
   }
 
-  const levelStr = level.toString().toLowerCase();
+  const levelStr = canonicalFanLevel(level);
 
-  // Detect external changes (e.g. from MCP server) by comparing the
-  // actual hardware level with what the UI last set. If they differ,
-  // clear the cache so the user can set the same mode again.
+  // Detect external changes (e.g. from MCP server) by comparing the actual
+  // hardware level with what the UI last set. If they differ, clear the cache
+  // so the user can set the same mode again. Both sides go through
+  // `canonicalFanLevel` so `level full-speed` (which /proc spells "disengaged")
+  // compares equal to the "full-speed" the UI sent, instead of clearing the
+  // cache every second and making the buttons flip between MAX and LEVEL 7.
   const lastSet = getState('lastFanSpeedSet');
-  if (lastSet !== null) {
-    const lastNormalized = lastSet === 'full-speed' ? 'disengaged' : lastSet;
-    if (levelStr !== lastNormalized) {
-      setState('lastFanSpeedSet', null);
-    }
+  if (lastSet !== null && canonicalFanLevel(lastSet) !== canonicalFanLevel(levelStr)) {
+    setState('lastFanSpeedSet', null);
   }
 
   [elements.btnAuto, elements.btnManual, elements.btnCurve, elements.btnFull].forEach((btn) => {
@@ -237,7 +268,7 @@ function updateUIFromFanLevel(level) {
     elements.currentMode.textContent = 'AUTO';
     elements.sliderSection.style.display = 'none';
     elements.curveSection.style.display = 'none';
-  } else if (levelStr === 'full-speed' || levelStr === 'disengaged') {
+  } else if (levelStr === 'full-speed') {
     setState('currentFanMode', 'full');
     elements.btnFull.classList.add('active');
     elements.currentMode.textContent = 'MAX';
@@ -349,7 +380,7 @@ async function setFanMode(mode, level = null) {
     }
   }
 
-  if (getState('lastFanSpeedSet') === speedValue) {
+  if (canonicalFanLevel(getState('lastFanSpeedSet')) === canonicalFanLevel(speedValue)) {
     showStatus(statusText, 'success');
     return;
   }

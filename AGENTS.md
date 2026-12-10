@@ -19,19 +19,20 @@ cargo audit          # dependency scan, must exit 0
 npm run validate     # ESLint + Stylelint + HTMLHint + Prettier
 ```
 
-## Release
+## Release & Versioning
 
-Full procedure: `docs/development/release.md`. Short form — decide the level,
-then:
+Full procedure: `docs/development/release.md` and `.agents/rules/versioning.md`. Short form — detect feature impact, decide the level, then bump:
 
 ```bash
-./scripts/bump-version.sh 0.3.0 && ./scripts/bump-version.sh --check
-git add -A && git commit -m "chore: bump to v0.3.0"
-git tag v0.3.0 && git push && git push --tags
+./scripts/detect-version-bump.sh
+./scripts/bump-version.sh 0.4.0 && ./scripts/bump-version.sh --check
+git add -A && git commit -m "chore: bump to v0.4.0"
+git tag v0.4.0 && git push && git push --tags
 ```
 
-Bump level (pre-1.0): breaking → minor, new feature → minor,
-fix/deps/docs → patch. Never hand-edit a version number.
+Bump level (pre-1.0): breaking → minor, new feature/tool/skill → minor,
+fix/deps/docs → patch. Never hand-edit a version number. `.husky/pre-push`
+and CI run `scripts/detect-version-bump.sh` to detect major/minor pushes.
 
 ## Invariants
 

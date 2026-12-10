@@ -21,16 +21,39 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 CHECK_ONLY=0
+SKIP_CHANGELOG=0
 NEW_VERSION=""
 
-case "${1:-}" in
-    --check) CHECK_ONLY=1 ;;
-    -h|--help|"")
-        sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
-        exit 0
-        ;;
-    *) NEW_VERSION="$1" ;;
-esac
+while [ "$#" -gt 0 ]; do
+    case "${1:-}" in
+        --check)
+            CHECK_ONLY=1
+            shift
+            ;;
+        --no-changelog)
+            SKIP_CHANGELOG=1
+            shift
+            ;;
+        -h|--help)
+            sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+            exit 0
+            ;;
+        *)
+            if [ -z "$NEW_VERSION" ]; then
+                NEW_VERSION="$1"
+                shift
+            else
+                echo "error: unexpected argument '$1'" >&2
+                exit 2
+            fi
+            ;;
+    esac
+done
+
+if [ "$CHECK_ONLY" -eq 0 ] && [ -z "$NEW_VERSION" ]; then
+    sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+    exit 0
+fi
 
 if [ "$CHECK_ONLY" -eq 0 ]; then
     if ! printf '%s' "$NEW_VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
@@ -147,6 +170,12 @@ echo "Refreshing Cargo.lock"
 ( cd src-tauri && cargo check --quiet 2>/dev/null ) || {
     echo "warning: cargo check failed - refresh Cargo.lock manually before committing" >&2
 }
+
+if [ "$SKIP_CHANGELOG" -eq 0 ] && [ -x ./scripts/generate-changelog.sh ]; then
+    echo
+    echo "Updating CHANGELOG.md"
+    ./scripts/generate-changelog.sh --update-changelog --version "$NEW_VERSION"
+fi
 
 echo
 "$0" --check

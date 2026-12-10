@@ -18,6 +18,41 @@
   color: var(--text-primary);
 }
 
+.mcp-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.mcp-card-head h3 {
+  margin: 0;
+}
+
+.mcp-count-badge {
+  padding: 2px 10px;
+  border-radius: var(--r-pill);
+  background: var(--surface-hi);
+  border: 1px solid var(--border-soft);
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+}
+
+.mcp-capability-group + .mcp-capability-group {
+  margin-top: 18px;
+}
+
+.mcp-capability-group h4 {
+  margin: 0 0 8px;
+  font-size: var(--fs-xs);
+  font-weight: var(--fw-medium);
+  color: var(--fg-muted);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
 .mcp-description {
   color: var(--text-secondary);
   margin: 0 0 16px;

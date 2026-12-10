@@ -79,6 +79,8 @@ jobs:
 
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -210,6 +212,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Get version
         id: version
@@ -245,6 +249,20 @@ jobs:
           done
           find src-tauri/target/release/bundle -type f -print
 
+      - name: Generate release changelog
+        id: changelog
+        run: |
+          set -euo pipefail
+          ./scripts/generate-changelog.sh \
+            --release-notes \
+            --tag "${{ steps.version.outputs.version }}" \
+            --output release-notes.md
+          {
+            echo "### Release Notes Preview"
+            echo ""
+            cat release-notes.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Create Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v3
@@ -253,11 +271,43 @@ jobs:
             src-tauri/target/release/bundle/deb/*.deb
             src-tauri/target/release/bundle/rpm/*.rpm
             src-tauri/target/release/bundle/appimage/*.AppImage
+          body_path: release-notes.md
           draft: false
           prerelease: false
-          generate_release_notes: true
+          generate_release_notes: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Sync CHANGELOG.md on main
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.version.outputs.version }}"
+          VER="${TAG#v}"
+          git fetch origin main:main 2>/dev/null || {
+            echo "::warning::Could not fetch origin/main; skipping CHANGELOG.md sync"
+            exit 0
+          }
+          cleanup() {
+            cd "${GITHUB_WORKSPACE}"
+            git worktree remove --force main-changelog-dir 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          git worktree add main-changelog-dir main
+          cd main-changelog-dir
+          if [ -f CHANGELOG.md ] && grep -qE "^## \[${VER}\]" CHANGELOG.md; then
+            echo "CHANGELOG.md on main already contains [${VER}]"
+            exit 0
+          fi
+          ./scripts/generate-changelog.sh --update-changelog --version "${VER}"
+          if git diff --quiet CHANGELOG.md && [ -f CHANGELOG.md ]; then
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add CHANGELOG.md
+          git commit -m "docs(changelog): update CHANGELOG.md for ${TAG} [skip ci]"
+          git push origin main || echo "::warning::Could not push CHANGELOG.md update to main (branch protection?)"
 
       - name: Update APT repository
         if: startsWith(github.ref, 'refs/tags/')

@@ -138,6 +138,7 @@ const LIMIT_SIDES = [
 
 let clockLimits = null;
 let tlpConfig = null;
+let tlpRenamed = {};
 
 /** One preview per card at a time, so a slow answer cannot overwrite a newer one. */
 const previewTokens = new Map();
@@ -179,8 +180,19 @@ function sliderOf(card, side) {
   return card.querySelector(side === 'max' ? '.cap-cpu-max' : '.cap-cpu-min');
 }
 
+/** Resolve a legacy TLP key (e.g. `_ON_AC`/`_ON_BAT`) to the installed version's name. */
+function resolveTlpKey(key) {
+  let current = key;
+  const visited = new Set();
+  while (tlpRenamed[current] && !visited.has(current)) {
+    visited.add(current);
+    current = tlpRenamed[current];
+  }
+  return current;
+}
+
 function keyFor(source, side) {
-  return side === 'max' ? source.maxKey : source.minKey;
+  return resolveTlpKey(side === 'max' ? source.maxKey : source.minKey);
 }
 
 /** What TLP's merged configuration holds for one key. */
@@ -500,13 +512,16 @@ async function loadClockLimits() {
 
   let limits;
   let config;
+  let schema;
   try {
-    const [limitsResponse, configResponse] = await Promise.all([
+    const [limitsResponse, configResponse, schemaResponse] = await Promise.all([
       invoke('get_clock_limits'),
-      invoke('tlp_config')
+      invoke('tlp_config'),
+      invoke('tlp_schema')
     ]);
     limits = unwrap(limitsResponse);
     config = unwrap(configResponse);
+    schema = unwrap(schemaResponse);
   } catch (error) {
     showStatus('Could not read the clock limits: ' + error.message, 'error');
     return;
@@ -519,6 +534,7 @@ async function loadClockLimits() {
 
   clockLimits = limits;
   tlpConfig = config || null;
+  tlpRenamed = (schema && schema.renamed) || {};
   previewTokens.clear();
 
   CEILING_SOURCES.forEach((source) => {

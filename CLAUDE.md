@@ -24,15 +24,18 @@ Pre-commit hooks (Husky + lint-staged) run linters automatically on staged files
 
 ## Version Bumping
 
-Version must be updated in all 4 files before release:
-- `package.json` — `"version": "X.Y.Z"`
-- `package-lock.json` — `"version": "X.Y.Z"` (2 occurrences at top)
-- `src-tauri/Cargo.toml` — `version = "X.Y.Z"`
-- `src-tauri/tauri.conf.json` — `"version": "X.Y.Z"`
+Never hand-edit version numbers. Use `scripts/bump-version.sh`, which updates
+all version declarations (`package.json`, `package-lock.json` ×2,
+`src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `packaging/aur/PKGBUILD`,
+`packaging/copr/thinkpro-vantage.spec`) and refreshes `src-tauri/Cargo.lock`:
 
-After committing, tag with `git tag vX.Y.Z` and push the tag — the GitHub Actions workflow builds and publishes release artifacts automatically.
+```bash
+./scripts/bump-version.sh X.Y.Z && ./scripts/bump-version.sh --check
+```
 
-After version bump, also run `cargo check` from `src-tauri/` to update `Cargo.lock`, and include it in the commit.
+After committing, tag with `git tag vX.Y.Z` and push the tag — the GitHub
+Actions workflow builds and publishes release artifacts automatically. Full
+procedure: `docs/development/release.md`.
 
 ## Local Build & Install
 

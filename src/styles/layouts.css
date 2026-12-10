@@ -28,16 +28,14 @@
 /* Base card style - used across all views */
 .card {
   background: var(--bg-card);
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-soft);
   border-radius: 12px;
-  padding: 24px;
-  transition: all 0.3s ease;
+  padding: 20px 24px;
+  transition: border-color var(--dur-fast) var(--ease);
 }
 
 .card:hover {
-  border-color: var(--red-primary);
-  box-shadow: 0 4px 20px rgb(228 0 43 / 20%);
-  transform: translateY(-2px);
+  border-color: var(--border);
 }
 
 .card-compact {
@@ -200,8 +198,6 @@
 
 .btn-primary:hover:not(:disabled) {
   background: var(--red-hover);
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px var(--red-glow);
 }
 
 .btn-primary:disabled {
@@ -226,9 +222,8 @@
 }
 
 .btn-secondary:hover:not(:disabled) {
-  background: var(--bg-elevated);
-  border-color: var(--text-tertiary);
-  transform: translateY(-2px);
+  background: var(--surface-hi);
+  border-color: var(--fg-faint);
 }
 
 .btn-secondary:disabled {
@@ -273,10 +268,8 @@
 }
 
 .option-btn:hover {
-  background: var(--bg-elevated);
-  border-color: var(--red-primary);
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgb(228 0 43 / 20%);
+  background: var(--surface-hi);
+  border-color: var(--fg-faint);
 }
 
 .option-btn.active {

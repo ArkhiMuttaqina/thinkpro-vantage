@@ -92,8 +92,16 @@
 }
 
 .titlebar-stat .stat-icon {
-  font-size: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-faint);
   line-height: 1;
+}
+
+.titlebar-stat.warning .stat-icon,
+.titlebar-stat.danger .stat-icon {
+  color: currentcolor;
 }
 
 .titlebar-stat .stat-val {
@@ -341,13 +349,14 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-4);
-  padding: var(--sp-5) var(--sp-6);
+  padding: var(--sp-3) var(--sp-6);
   border-bottom: 1px solid var(--border-soft);
   background: var(--bg-elevated);
+  flex-shrink: 0;
 }
 
 .page-title-section h1 {
-  font-size: var(--fs-xl);
+  font-size: var(--fs-lg);
   font-weight: var(--fw-bold);
   color: var(--fg);
   margin-bottom: 2px;
@@ -355,11 +364,23 @@
 }
 
 .page-title-section p {
-  font-size: var(--fs-md);
+  font-size: var(--fs-sm);
   color: var(--fg-muted);
+}
+
+#views-container {
+  flex: 1;
+  overflow: hidden;
+  position: relative;
+}
+
+.content-view {
+  position: absolute;
+  inset: 0;
+  overflow: hidden auto;
 }
 
 .content-view,
 .feature-view {
-  padding: var(--sp-6);
+  padding: var(--sp-5) var(--sp-6);
 }

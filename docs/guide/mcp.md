@@ -29,14 +29,29 @@ Existing client configs need all three: `--transport http` and
 
 | Tool | Description |
 |------|-------------|
+| `get_system_overview` | Full ThinkPad model/BIOS, CPU, GPU, memory, storage, and battery snapshot |
+| `get_system_monitor` | Live per-core CPU usage, load averages, disks, network I/O, and top processes |
+| `get_gpu_info` | GPU telemetry (clock, load, temp, power, VRAM, DPM level) |
 | `get_fan_status` | Fan speed (RPM), level, status |
 | `set_fan_speed` | Set auto, full-speed, or level 0-7 |
+| `get_fan_curve` | Read automated temperature-to-fan-level curve and active mode |
+| `set_fan_curve` | Configure and enable/disable the automated fan curve |
 | `get_cpu_temperature` | All thermal zone readings |
 | `get_battery_info` | Status, capacity, health, thresholds |
 | `set_battery_thresholds` | Set charge start/stop percentages |
-| `get_cpu_info` | Governor, frequency, turbo boost |
+| `get_cpu_info` | Governor, frequency range, Intel/AMD turbo boost status |
+| `set_cpu_governor` | Switch CPU scaling governor (`powersave`, `performance`, etc.) |
+| `set_turbo_boost` | Enable or disable Intel Turbo Boost / AMD Core Performance Boost |
+| `get_power_profile` | Active and available system power profiles |
+| `set_power_profile` | Switch power profile (`low-power`, `balanced`, `performance`) |
+| `get_clock_limits` | CPU clock bounds, frequency ladder, efficiency knee, and GPU clock ceilings |
+| `set_gpu_clock_limit` | Cap or clear AMD GPU max clock level per `AC`, `BAT`, or `SAV` |
 | `get_memory_info` | RAM usage details |
 | `get_system_info` | Hostname, kernel, OS, CPU model |
+| `diagnose_power_management` | Run Power Doctor & ownership arbiter for daemon conflicts and warnings |
+| `get_tlp_settings` | Inspect effective TLP settings, provenance, and config warnings |
+| `preview_tlp_changes` | Validate and dry-run preview TLP drop-in edits without modifying files |
+| `get_security_status` | ClamAV antivirus status, PAM health, and fingerprint biometric overview |
 
 ## Setup
 

@@ -46,10 +46,38 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       # One script owns the list, so adding a packaging file cannot leave CI
       # checking a stale subset of it.
       - name: Check every version declaration agrees
         run: ./scripts/bump-version.sh --check
+      - name: Detect major/minor feature impact
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            ./scripts/detect-version-bump.sh \
+              --base "${{ github.event.pull_request.base.sha }}" \
+              --head "${{ github.event.pull_request.head.sha }}"
+          else
+            ./scripts/detect-version-bump.sh \
+              --base "${{ github.event.before }}" \
+              --head "${{ github.sha }}"
+          fi
+      - name: Preview changelog entries
+        run: |
+          {
+            echo "### Changelog Preview"
+            echo ""
+            if [ "${{ github.event_name }}" = "pull_request" ]; then
+              ./scripts/generate-changelog.sh --preview \
+                --base "${{ github.event.pull_request.base.sha }}" \
+                --head "${{ github.event.pull_request.head.sha }}"
+            else
+              ./scripts/generate-changelog.sh --preview \
+                --base "${{ github.event.before }}" \
+                --head "${{ github.sha }}"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # Runs exactly what husky's pre-commit hook runs. That hook only sees STAGED
   # files, on machines that ran npm install - a convenience, not a gate.

@@ -372,6 +372,7 @@ pub fn run() {
             power::doctor::power_doctor,
             power::writer::power_preview_changes,
             power::writer::power_apply_changes,
+            power::writer::power_migrate_dropin,
             power::writer::power_rollback_dropin,
             terminal::open_terminal_with,
             // Autostart at login

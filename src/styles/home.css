@@ -1,15 +1,13 @@
 /* Home: the machine overview.
  *
- * The page answers "what is this laptop, and what is it doing right now":
- * identity first and largest, then one card per subsystem, then power. Only
- * classes used by templates/views/home.html live here -- the previous hero,
- * compact-overview and home-monitor blocks were replaced by this layout. */
+ * Designed as a compact ThinkPad hardware instrument panel:
+ * identity + live power controls first, then balanced 2x2 subsystem cards. */
 
 .overview {
   display: flex;
   flex-direction: column;
   gap: var(--sp-4);
-  padding: var(--sp-4);
+  max-width: 1400px;
 }
 
 /* --------------------------------------------------------------------------
@@ -17,85 +15,108 @@
  * -------------------------------------------------------------------------- */
 
 .overview-identity {
+  position: relative;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--sp-5);
   flex-wrap: wrap;
-  padding: var(--sp-5);
-  border: 1px solid var(--border);
+  padding: var(--sp-4) var(--sp-5);
+  border: 1px solid var(--border-soft);
   border-radius: var(--r-lg);
-  background: var(--surface);
+  background: linear-gradient(135deg, var(--accent-soft), transparent 52%), var(--surface);
+  overflow: hidden;
+}
+
+.overview-identity::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--accent);
 }
 
 .overview-identity-main {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-1);
+  gap: 2px;
   min-width: 0;
+}
+
+.overview-eyebrow-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
 }
 
 .overview-eyebrow {
   font-size: var(--fs-xs);
   font-weight: var(--fw-medium);
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--fg-muted);
+}
+
+.overview-dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--fg-faint);
+}
+
+.overview-meta-inline {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--fg-faint);
+}
+
+.overview-meta-inline:empty {
+  display: none;
 }
 
 /* The model name is the largest text in the application: it is the one thing a
  * user can identify the machine by at a glance. */
 .overview-model {
   margin: 0;
-  font-size: var(--fs-2xl);
-  line-height: 1.15;
+  font-size: var(--fs-xl);
+  line-height: 1.2;
   font-weight: var(--fw-bold);
+  letter-spacing: -0.02em;
   color: var(--fg);
   overflow-wrap: anywhere;
-}
-
-.overview-subline {
-  display: flex;
-  gap: var(--sp-2);
-  margin: 0;
-  font-size: var(--fs-sm);
-  color: var(--fg-muted);
-}
-
-.overview-subline span:empty {
-  display: none;
 }
 
 .overview-identity-side {
   display: flex;
   align-items: center;
-  gap: var(--sp-4);
+  gap: var(--sp-3);
   margin-left: auto;
 }
 
 .overview-serial {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   text-align: right;
 }
 
 .overview-label {
   font-size: var(--fs-xs);
-  color: var(--fg-muted);
+  color: var(--fg-faint);
 }
 
 .overview-serial-value {
   font-family: var(--font-mono);
-  font-size: var(--fs-md);
-  color: var(--fg);
+  font-size: var(--fs-sm);
+  color: var(--fg-muted);
 }
 
 .overview-btn {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-2);
-  padding: var(--sp-2) var(--sp-4);
+  padding: 6px var(--sp-3);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
   background: var(--bg-elevated);
@@ -110,7 +131,7 @@
 
 .overview-btn:hover:not(:disabled) {
   background: var(--surface-active);
-  border-color: var(--accent);
+  border-color: var(--fg-faint);
 }
 
 .overview-btn:disabled {
@@ -124,9 +145,7 @@
 
 .overview-grid {
   display: grid;
-
-  /* Four cards read best as two columns; three would always leave one alone. */
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
   gap: var(--sp-4);
 }
 
@@ -135,7 +154,7 @@
   flex-direction: column;
   gap: var(--sp-3);
   padding: var(--sp-4);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-soft);
   border-radius: var(--r-lg);
   background: var(--surface);
   min-width: 0;
@@ -150,21 +169,29 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-3);
+  flex-wrap: wrap;
 }
 
 .overview-card-head h2 {
   margin: 0;
-  font-size: var(--fs-md);
+  font-size: var(--fs-sm);
   font-weight: var(--fw-medium);
   color: var(--fg-muted);
-  letter-spacing: 0.02em;
+}
+
+.overview-power-head-left {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
 }
 
 .overview-chip {
   padding: 2px var(--sp-2);
   border-radius: var(--r-pill);
-  background: var(--bg-tertiary);
+  background: var(--surface-hi);
+  border: 1px solid var(--border-soft);
   color: var(--fg-muted);
+  font-family: var(--font-mono);
   font-size: var(--fs-xs);
   white-space: nowrap;
 }
@@ -175,7 +202,7 @@
 
 .overview-primary {
   margin: 0;
-  font-size: var(--fs-lg);
+  font-size: var(--fs-base);
   font-weight: var(--fw-medium);
   color: var(--fg);
   overflow-wrap: anywhere;
@@ -193,7 +220,8 @@
 }
 
 .overview-metrics-wide {
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--sp-2) var(--sp-5);
 }
 
 .overview-metric {
@@ -202,6 +230,18 @@
   justify-content: space-between;
   gap: var(--sp-3);
   min-width: 0;
+  padding-bottom: var(--sp-1);
+  border-bottom: 1px solid color-mix(in srgb, var(--border-soft) 55%, transparent);
+}
+
+.overview-metric:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.overview-metrics-wide .overview-metric {
+  padding-bottom: var(--sp-1);
+  border-bottom: 1px solid color-mix(in srgb, var(--border-soft) 55%, transparent);
 }
 
 .overview-metric-label {
@@ -213,6 +253,7 @@
 .overview-metric-value {
   margin: 0;
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   font-size: var(--fs-sm);
   color: var(--fg);
   text-align: right;
@@ -224,9 +265,9 @@
 }
 
 .overview-bar {
-  height: 6px;
+  height: 5px;
   border-radius: var(--r-pill);
-  background: var(--bg-tertiary);
+  background: var(--bg-elevated);
   overflow: hidden;
 }
 
@@ -236,6 +277,10 @@
   border-radius: inherit;
   background: var(--accent);
   transition: width var(--dur-base) var(--ease);
+}
+
+.overview-power-strip .overview-bar-fill {
+  background: var(--ok);
 }
 
 /* --------------------------------------------------------------------------
@@ -253,12 +298,13 @@
 }
 
 .overview-profile {
-  padding: var(--sp-2) var(--sp-3);
+  padding: 4px var(--sp-3);
   border: 1px solid var(--border);
   border-radius: var(--r-pill);
   background: transparent;
   color: var(--fg-muted);
   font-size: var(--fs-sm);
+  font-weight: var(--fw-medium);
   text-transform: capitalize;
   cursor: pointer;
   transition:
@@ -269,20 +315,23 @@
 
 .overview-profile:hover:not(:disabled) {
   color: var(--fg);
-  border-color: var(--accent);
+  border-color: var(--fg-faint);
 }
 
 .overview-profile.is-active {
   background: var(--accent-soft);
   border-color: var(--accent);
-  color: var(--accent-ink);
+  color: var(--fg);
 }
 
 .overview-note {
   margin: 0;
   font-size: var(--fs-xs);
-  color: var(--fg-muted);
-  min-height: 1em;
+  color: var(--fg-faint);
+}
+
+.overview-note:empty {
+  display: none;
 }
 
 /* --------------------------------------------------------------------------

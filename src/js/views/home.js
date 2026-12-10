@@ -25,6 +25,7 @@ let memoryModules = null;
 let memoryDetailFailed = false;
 let storageHealth = null;
 let storageDetailFailed = false;
+let serialValue = null;
 
 // ---------------------------------------------------------------------------
 // Formatting
@@ -144,28 +145,53 @@ function renderIdentity(identity, helperAvailable) {
   }
 }
 
-function renderCpu(cpu) {
+function renderCpu(cpu, packagePower) {
   setText('cpu-model', cpu.model || 'Unknown processor');
   setText('cpu-governor', cpu.governor || '');
   setText('cpu-metrics-extra', '');
+  const cpuBar = document.getElementById('cpu-bar');
+  if (cpuBar) {
+    const pct =
+      cpu.max_mhz && cpu.current_mhz
+        ? Math.min(100, Math.max(0, (cpu.current_mhz / cpu.max_mhz) * 100))
+        : 0;
+    cpuBar.style.width = pct.toFixed(1) + '%';
+  }
+  const pkgRow =
+    packagePower && packagePower.watts !== null && packagePower.watts !== undefined
+      ? ['Package power', formatWatts(packagePower.watts, 1)]
+      : null;
   setMetrics('cpu-metrics', [
     ['Clock', formatMhz(cpu.current_mhz), 'of ' + formatMhz(cpu.max_mhz)],
+    ['Range', formatMhz(cpu.min_mhz), 'to ' + formatMhz(cpu.max_mhz)],
     ['Cores', cpu.cores ? cpu.cores + ' cores / ' + cpu.threads + ' threads' : '—'],
-    ['Temperature', cpu.temperature_c !== null ? formatNumber(cpu.temperature_c, 1) + ' °C' : '—']
+    ['Temperature', cpu.temperature_c !== null ? formatNumber(cpu.temperature_c, 1) + ' °C' : '—'],
+    pkgRow
   ]);
   setBusy('card-cpu', false);
 }
 
 function renderGpu(gpu) {
+  const gpuBar = document.getElementById('gpu-bar');
   if (!gpu) {
     setText('gpu-name', 'No GPU reported');
     setText('gpu-driver', '');
+    if (gpuBar) {
+      gpuBar.style.width = '0%';
+    }
     setMetrics('gpu-metrics', []);
     setBusy('card-gpu', false);
     return;
   }
   setText('gpu-name', gpu.name || 'Graphics');
   setText('gpu-driver', gpu.driver || '');
+  if (gpuBar) {
+    const pct =
+      gpu.busy_percent !== null && gpu.busy_percent !== undefined
+        ? Math.min(100, Math.max(0, gpu.busy_percent))
+        : 0;
+    gpuBar.style.width = pct + '%';
+  }
   setMetrics('gpu-metrics', [
     ['Clock', formatMhz(gpu.current_mhz), gpu.max_mhz ? 'of ' + formatMhz(gpu.max_mhz) : ''],
     ['Load', gpu.busy_percent !== null ? gpu.busy_percent + ' %' : '—'],
@@ -314,6 +340,14 @@ function renderProfiles(profile) {
 
 function renderPower(power, packagePower) {
   setText('power-source', power.ac_online ? 'AC connected' : 'On battery');
+  const powerBar = document.getElementById('power-bar');
+  if (powerBar) {
+    const pct =
+      power.capacity !== null && power.capacity !== undefined
+        ? Math.min(100, Math.max(0, power.capacity))
+        : 0;
+    powerBar.style.width = pct + '%';
+  }
   const rows = [
     ['Battery', power.capacity !== null ? power.capacity + ' %' : '—', power.status || ''],
     [
@@ -361,7 +395,7 @@ function renderPower(power, packagePower) {
 
 function render(overview) {
   renderIdentity(overview.identity || {}, overview.helper_available);
-  renderCpu(overview.cpu || {});
+  renderCpu(overview.cpu || {}, packageWatts);
   renderGpu(overview.gpu);
   renderMemory(overview.memory || {});
   renderStorage(overview.storage || []);
@@ -477,6 +511,7 @@ async function loadPackagePower() {
     console.warn('[Overview] Package power unavailable:', errorText(error));
   }
   if (lastOverview) {
+    renderCpu(lastOverview.cpu || {}, packageWatts);
     renderPower(lastOverview.power || {}, packageWatts);
   }
 }
@@ -491,6 +526,7 @@ async function readSerial() {
   if (!serial) {
     throw new Error('The firmware did not report a serial number');
   }
+  serialValue = serial;
   setText('overview-serial', serial);
   return serial;
 }
@@ -524,8 +560,7 @@ async function copySerial(event) {
     await runWithState(
       button,
       async () => {
-        const shown = document.getElementById('overview-serial')?.textContent || '';
-        const serial = shown && shown !== 'Not read yet' ? shown : await readSerial();
+        const serial = serialValue || (await readSerial());
         await copyText(serial);
       },
       { success: 'Serial number copied', title: 'Could not copy the serial number' }

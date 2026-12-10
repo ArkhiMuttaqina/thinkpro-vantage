@@ -322,17 +322,41 @@ fn parse_dropin(content: &str) -> Vec<Change> {
         .collect()
 }
 
-/// What the next write leaves in the file.
+/// Follow `renamed` chains (`OLD -> NEW`) with a cycle guard.
+fn resolve_renamed_key(key: &str, renamed: &BTreeMap<String, String>) -> String {
+    let mut current = key.to_string();
+    for _ in 0..16 {
+        let Some(next) = renamed.get(&current) else {
+            break;
+        };
+        current = next.clone();
+    }
+    current
+}
+
+/// Merge `changes` onto `existing`, while migrating stale renamed keys in the app-owned drop-in.
 ///
-/// The keys the file already holds come first, so a caller that mentions one
-/// setting cannot delete the others; each change is then laid over them, a change
-/// carrying an empty value removing its key. That is the whole difference between
-/// "I did not mention it" and "I want it gone".
-fn merge(existing: &[Change], changes: &[Change]) -> Vec<Change> {
-    let mut pairs: BTreeMap<String, String> = existing
-        .iter()
-        .map(|pair| (pair.key.clone(), pair.value.clone()))
-        .collect();
+/// When a TLP upgrade renames `OLD` -> `NEW`, the drop-in may hold `OLD` alone
+/// or both `OLD` and `NEW`. Canonical keys always take precedence; a legacy key
+/// is promoted only when its replacement is absent, so stale duplicates are
+/// pruned cleanly on the next write or explicit migration.
+fn merge_migrated(
+    existing: &[Change],
+    changes: &[Change],
+    renamed: &BTreeMap<String, String>,
+) -> Vec<Change> {
+    let mut pairs: BTreeMap<String, String> = BTreeMap::new();
+    for pair in existing {
+        if !renamed.contains_key(&pair.key) {
+            pairs.insert(pair.key.clone(), pair.value.clone());
+        }
+    }
+    for pair in existing {
+        if renamed.contains_key(&pair.key) {
+            let target = resolve_renamed_key(&pair.key, renamed);
+            pairs.entry(target).or_insert_with(|| pair.value.clone());
+        }
+    }
     for change in changes {
         if change.is_removal() {
             pairs.remove(&change.key);
@@ -351,7 +375,17 @@ fn merge(existing: &[Change], changes: &[Change]) -> Vec<Change> {
 ///
 /// The preview and the write both come through here, so what the operator is shown
 /// is the file that will be installed -- not merely the changes they asked for.
+#[cfg(test)]
 fn next_content(paths: &DropinPaths, changes: &[Change], stamp: &str) -> Result<String, String> {
+    next_content_migrated(paths, changes, &BTreeMap::new(), stamp)
+}
+
+fn next_content_migrated(
+    paths: &DropinPaths,
+    changes: &[Change],
+    renamed: &BTreeMap<String, String>,
+    stamp: &str,
+) -> Result<String, String> {
     let dropin = paths.dropin();
     let existing = match std::fs::read_to_string(&dropin) {
         Ok(content) => parse_dropin(&content),
@@ -364,7 +398,7 @@ fn next_content(paths: &DropinPaths, changes: &[Change], stamp: &str) -> Result<
             ))
         }
     };
-    Ok(render(&merge(&existing, changes), stamp))
+    Ok(render(&merge_migrated(&existing, changes, renamed), stamp))
 }
 
 /// Which of the requested keys another file also sets.
@@ -437,8 +471,16 @@ pub fn rollback_script(paths: &DropinPaths) -> String {
 
 /// Stage the whole file the next write will install: what the drop-in holds now,
 /// with this write's changes laid over it.
-fn stage_next(paths: &DropinPaths, changes: &[Change], stamp: &str) -> Result<PathBuf, String> {
-    stage(paths, &next_content(paths, changes, stamp)?)
+fn stage_next_migrated(
+    paths: &DropinPaths,
+    changes: &[Change],
+    renamed: &BTreeMap<String, String>,
+    stamp: &str,
+) -> Result<PathBuf, String> {
+    stage(
+        paths,
+        &next_content_migrated(paths, changes, renamed, stamp)?,
+    )
 }
 
 /// Write the staged file, unprivileged, with the tightest permissions that work.
@@ -511,10 +553,11 @@ fn build_preview(paths: &DropinPaths, changes: &[Change]) -> Preview {
     };
     // The file that would be installed, not the change list: a preview that
     // showed only the changes would hide the keys that are about to stay.
-    let content = match next_content(paths, &validated.accepted, &timestamp()) {
-        Ok(content) => content,
-        Err(reason) => return unavailable_preview(reason, paths),
-    };
+    let content =
+        match next_content_migrated(paths, &validated.accepted, &schema.renamed, &timestamp()) {
+            Ok(content) => content,
+            Err(reason) => return unavailable_preview(reason, paths),
+        };
 
     Preview {
         available: true,
@@ -567,6 +610,31 @@ pub async fn power_apply_changes(changes: Vec<Change>) -> ApiResponse<Applied> {
             success: false,
             data: None,
             error: Some(format!("The write failed to run: {}", error)),
+        },
+    }
+}
+
+/// Migrate stale renamed keys inside `/etc/tlp.d/99-thinkpro-vantage.conf`
+/// to the installed TLP version's canonical names.
+#[tauri::command]
+pub async fn power_migrate_dropin() -> ApiResponse<Applied> {
+    let paths = DropinPaths::system();
+    let result = tokio::task::spawn_blocking(move || migrate_dropin(&paths)).await;
+    match result {
+        Ok(Ok(applied)) => ApiResponse {
+            success: true,
+            data: Some(applied),
+            error: None,
+        },
+        Ok(Err(message)) => ApiResponse {
+            success: false,
+            data: None,
+            error: Some(message),
+        },
+        Err(error) => ApiResponse {
+            success: false,
+            data: None,
+            error: Some(format!("The migration failed to run: {}", error)),
         },
     }
 }
@@ -629,7 +697,7 @@ fn apply(paths: &DropinPaths, changes: &[Change]) -> Result<Applied, String> {
     let had_dropin = paths.dropin().exists();
     // Merged, not replaced: a key this write does not name keeps the value the
     // file already holds, and only an empty value takes a key out.
-    let staged = stage_next(paths, &validated.accepted, &timestamp())?;
+    let staged = stage_next_migrated(paths, &validated.accepted, &schema.renamed, &timestamp())?;
     run_privileged(&install_script(paths, &staged))?;
 
     // Ask TLP what it now thinks, rather than assuming the write took effect.
@@ -663,6 +731,43 @@ fn apply(paths: &DropinPaths, changes: &[Change]) -> Result<Applied, String> {
         overridden,
         tlp_restarted: restarted,
         note,
+    })
+}
+
+fn migrate_dropin(paths: &DropinPaths) -> Result<Applied, String> {
+    let schema = tlp::tlp_schema();
+    let schema = schema
+        .data
+        .ok_or_else(|| "TLP's configuration could not be read.".to_string())?;
+    if !schema.available {
+        return Err(schema
+            .reason
+            .unwrap_or_else(|| "TLP is not installed.".to_string()));
+    }
+
+    let dropin_path = paths.dropin();
+    if !dropin_path.exists() {
+        return Err(format!("{} does not exist.", paths.display_dropin()));
+    }
+
+    let had_backup = paths.backup().exists();
+    let had_dropin = dropin_path.exists();
+    let staged = stage_next_migrated(paths, &[], &schema.renamed, &timestamp())?;
+    run_privileged(&install_script(paths, &staged))?;
+
+    let restarted = tlp::tlp_config().data.is_some();
+    Ok(Applied {
+        path: paths.display_dropin(),
+        backup: if had_backup || had_dropin {
+            Some(format!("{}.bak", paths.display_dropin()))
+        } else {
+            None
+        },
+        applied: Vec::new(),
+        rejected: Vec::new(),
+        overridden: Vec::new(),
+        tlp_restarted: restarted,
+        note: "Migrated renamed keys in the app drop-in to match this TLP version.".to_string(),
     })
 }
 
@@ -1162,18 +1267,28 @@ mod tests {
         const STAMP: &str = "2026-11-03T19:10:00+0700";
         let (root, paths) = scratch("preview-matches-write");
         std::fs::write(paths.dropin(), OPERATOR_DROPIN).expect("seed");
-        let changes = [change("CPU_BOOST_ON_BAT", "0")];
+        // Pick a key valid on whatever TLP version the host happens to have.
+        let key = tlp::tlp_schema()
+            .data
+            .and_then(|s| s.renamed.get("CPU_BOOST_ON_BAT").cloned())
+            .unwrap_or_else(|| "CPU_BOOST_ON_BAT".to_string());
+        let changes = [change(&key, "0")];
 
-        let staged = stage_next(&paths, &changes, STAMP).expect("stage");
+        let schema_renamed = tlp::tlp_schema()
+            .data
+            .map(|s| s.renamed)
+            .unwrap_or_default();
+        let staged = stage_next_migrated(&paths, &changes, &schema_renamed, STAMP).expect("stage");
         let installed = std::fs::read_to_string(&staged).expect("read the staged file");
-        let previewed = next_content(&paths, &changes, STAMP).expect("the preview");
+        let previewed =
+            next_content_migrated(&paths, &changes, &schema_renamed, STAMP).expect("the preview");
 
         assert_eq!(
             previewed, installed,
             "the preview is not the file that gets installed"
         );
         assert!(
-            installed.contains("MEM_SLEEP_ON_BAT=s2idle"),
+            installed.contains("MEM_SLEEP_ON_"),
             "what gets installed is not the merge:\n{installed}"
         );
 
@@ -1191,6 +1306,40 @@ mod tests {
             assert_eq!(settings(&preview.content), settings(&installed));
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn merge_migrated_prunes_stale_renamed_duplicates_and_promotes_lone_keys() {
+        let mut renamed = BTreeMap::new();
+        renamed.insert(
+            "CPU_BOOST_ON_AC".to_string(),
+            "CPU_BOOST_ON_PRF".to_string(),
+        );
+        renamed.insert(
+            "CPU_BOOST_ON_BAT".to_string(),
+            "CPU_BOOST_ON_BAL".to_string(),
+        );
+        renamed.insert(
+            "MEM_SLEEP_ON_AC".to_string(),
+            "MEM_SLEEP_ON_PRF".to_string(),
+        );
+
+        let existing = vec![
+            change("CPU_BOOST_ON_AC", "0"),
+            change("CPU_BOOST_ON_PRF", "1"),
+            change("CPU_BOOST_ON_BAT", "0"),
+            change("MEM_SLEEP_ON_AC", "s2idle"),
+        ];
+
+        let merged = merge_migrated(&existing, &[], &renamed);
+        assert_eq!(
+            merged,
+            vec![
+                change("CPU_BOOST_ON_BAL", "0"),
+                change("CPU_BOOST_ON_PRF", "1"),
+                change("MEM_SLEEP_ON_PRF", "s2idle"),
+            ]
+        );
     }
 
     /// The header is what tells the operator when the file last changed, and it

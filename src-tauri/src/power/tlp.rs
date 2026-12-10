@@ -130,7 +130,7 @@ pub struct SettingDoc {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SchemaEntry {
     pub key: String,
-    /// Key without the `_ON_AC`/`_ON_BAT`/`_ON_SAV` suffix.
+    /// Key without the `_ON_AC`/`_ON_PRF`/`_ON_BAT`/`_ON_BAL`/`_ON_SAV` suffix.
     pub row: String,
     pub source: Option<Source>,
     pub group: Group,
@@ -413,6 +413,18 @@ pub fn parse_template(text: &str) -> BTreeMap<String, SettingDoc> {
     out
 }
 
+/// Every key mentioned in TLP's commented template, whether or not a
+/// documentation block sits directly above it.
+pub fn parse_template_keys(text: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    for line in text.lines() {
+        if let Some(key) = template_key(line.trim()) {
+            keys.push(key);
+        }
+    }
+    keys
+}
+
 /// `OLD_KEY   NEW_KEY` pairs.
 pub fn parse_rename(text: &str) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
@@ -450,10 +462,16 @@ pub fn parse_deprecated(text: &str) -> BTreeMap<String, String> {
 }
 
 /// Strip the per-source suffix, if there is one.
+///
+/// TLP 1.11 renamed `_ON_AC` to `_ON_PRF` and `_ON_BAT` to `_ON_BAL`; both
+/// pairs map onto the same AC / Battery / Power saver columns so the editor
+/// works identically across TLP versions.
 pub fn split_source(key: &str) -> (String, Option<Source>) {
     for (suffix, source) in [
         ("_ON_AC", Source::Ac),
+        ("_ON_PRF", Source::Ac),
         ("_ON_BAT", Source::Bat),
+        ("_ON_BAL", Source::Bat),
         ("_ON_SAV", Source::Sav),
     ] {
         if let Some(row) = key.strip_suffix(suffix) {
@@ -1087,13 +1105,28 @@ pub fn tlp_config() -> ApiResponse<TlpConfig> {
         .find(|(path, _)| path == DEFAULTS_CONF)
         .map(|(_, text)| text.clone())
         .unwrap_or_default();
-    let known: Vec<String> = parse_defaults(&defaults_text).keys().cloned().collect();
+    let template_text = loaded
+        .iter()
+        .find(|(path, _)| path == TEMPLATE_CONF)
+        .map(|(_, text)| text.clone())
+        .or_else(|| read_optional(TEMPLATE_CONF))
+        .unwrap_or_default();
     let renamed = read_optional(RENAME_CONF)
         .map(|text| parse_rename(&text))
         .unwrap_or_default();
     let deprecated = read_optional(DEPRECATED_CONF)
         .map(|text| parse_deprecated(&text))
         .unwrap_or_default();
+
+    // Parameters with no intrinsic default (like CPU_BOOST_ON_PRF or
+    // TLP_PROFILE_DEFAULT) live only in `/etc/tlp.conf` and `rename.conf`, not
+    // in `defaults.conf`. Checking only `defaults.conf` flags valid settings
+    // as unknown parameters.
+    let mut known_set: std::collections::BTreeSet<String> =
+        parse_defaults(&defaults_text).into_keys().collect();
+    known_set.extend(parse_template_keys(&template_text));
+    known_set.extend(renamed.values().cloned());
+    let known: Vec<String> = known_set.into_iter().collect();
 
     let (values, provenance, warnings) = merge_config(&loaded, &known, &renamed, &deprecated);
     ApiResponse {
@@ -1731,5 +1764,37 @@ USB_BLACKLIST                   USB_DENYLIST
             .collect();
         let amd: Vec<String> = schema.into_iter().map(|entry| entry.key).collect();
         assert_eq!(intel, amd);
+    }
+
+    #[test]
+    fn split_source_handles_tlp_1_11_profile_suffixes() {
+        assert_eq!(
+            split_source("CPU_BOOST_ON_PRF"),
+            ("CPU_BOOST".to_string(), Some(Source::Ac))
+        );
+        assert_eq!(
+            split_source("CPU_BOOST_ON_BAL"),
+            ("CPU_BOOST".to_string(), Some(Source::Bat))
+        );
+        assert_eq!(
+            split_source("CPU_BOOST_ON_SAV"),
+            ("CPU_BOOST".to_string(), Some(Source::Sav))
+        );
+    }
+
+    #[test]
+    fn template_only_tlp_1_11_keys_are_recognized_without_false_unknown_warnings() {
+        let tpl = "#CPU_BOOST_ON_PRF=1\n#CPU_SCALING_MAX_FREQ_ON_PRF=0\n#TLP_PROFILE_DEFAULT=BAL\n";
+        let mut known_set: std::collections::BTreeSet<String> = defaults().into_keys().collect();
+        known_set.extend(parse_template_keys(tpl));
+        let known: Vec<String> = known_set.into_iter().collect();
+
+        let files = vec![(
+            "/etc/tlp.d/99-thinkpro-vantage.conf".to_string(),
+            "CPU_BOOST_ON_PRF=1\nCPU_SCALING_MAX_FREQ_ON_PRF=4200000\nTLP_PROFILE_DEFAULT=BAL\n"
+                .to_string(),
+        )];
+        let (_, _, warnings) = merge_config(&files, &known, &BTreeMap::new(), &BTreeMap::new());
+        assert!(warnings.is_empty(), "unexpected warnings: {:?}", warnings);
     }
 }

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+echo "Checking version declarations and feature impact..."
+./scripts/bump-version.sh --check
+./scripts/detect-version-bump.sh --pre-push --enforce

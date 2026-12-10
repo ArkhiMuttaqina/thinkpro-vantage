@@ -8,6 +8,7 @@ use std::fs;
 use std::net::SocketAddr;
 use std::process::Command;
 use std::sync::Arc;
+use tauri::{AppHandle, Manager};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
@@ -35,6 +36,55 @@ fn validate_battery_thresholds(start: u32, stop: u32) -> Option<String> {
     } else {
         None
     }
+}
+
+fn validate_gpu_source(source: &str) -> Result<crate::settings::GpuPowerSource, String> {
+    match source.trim().to_ascii_uppercase().as_str() {
+        "AC" | "PRF" => Ok(crate::settings::GpuPowerSource::Ac),
+        "BAT" | "BAL" => Ok(crate::settings::GpuPowerSource::Bat),
+        "SAV" => Ok(crate::settings::GpuPowerSource::Sav),
+        other => Err(format!(
+            "Invalid GPU power source '{}'. Use: AC, BAT, or SAV",
+            other
+        )),
+    }
+}
+
+fn validate_fan_curve_points(
+    points: &[FanCurvePointInput],
+) -> Result<Vec<crate::fan_curve::CurvePoint>, String> {
+    if points.is_empty() {
+        return Err("Fan curve requires at least 1 point".into());
+    }
+    if points.len() > 16 {
+        return Err("Fan curve supports at most 16 points".into());
+    }
+    let mut validated: Vec<crate::fan_curve::CurvePoint> = Vec::with_capacity(points.len());
+    for point in points {
+        if !(20..=105).contains(&point.temp) {
+            return Err(format!(
+                "Temperature {}°C out of range (must be 20-105°C)",
+                point.temp
+            ));
+        }
+        if !(0..=7).contains(&point.level) {
+            return Err(format!(
+                "Fan level {} out of range (must be 0-7)",
+                point.level
+            ));
+        }
+        validated.push(crate::fan_curve::CurvePoint {
+            temp: point.temp,
+            level: point.level,
+        });
+    }
+    validated.sort_by_key(|p| p.temp);
+    for pair in validated.windows(2) {
+        if pair[0].temp == pair[1].temp {
+            return Err(format!("Duplicate temperature point: {}°C", pair[0].temp));
+        }
+    }
+    Ok(validated)
 }
 
 /// Loopback only. `0.0.0.0` is deliberately rejected: this server exposes fan and
@@ -114,10 +164,92 @@ pub struct SetBatteryThresholdsRequest {
     pub stop: u32,
 }
 
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SetPowerProfileRequest {
+    #[schemars(description = "Power profile name, e.g. 'low-power', 'balanced', or 'performance'")]
+    pub profile: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SetCpuGovernorRequest {
+    #[schemars(description = "CPU scaling governor name, e.g. 'powersave' or 'performance'")]
+    pub governor: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SetTurboBoostRequest {
+    #[schemars(
+        description = "Enable (true) or disable (false) CPU Turbo Boost / Core Performance Boost"
+    )]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SetGpuClockLimitRequest {
+    #[schemars(description = "Power source column: 'AC', 'BAT', or 'SAV'")]
+    pub source: String,
+    #[schemars(
+        description = "DPM SCLK level index to cap at (0..N), or null/omitted to clear the cap"
+    )]
+    pub level: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct FanCurvePointInput {
+    #[schemars(description = "Temperature threshold in degrees Celsius (20-105)")]
+    pub temp: i32,
+    #[schemars(description = "Target ThinkPad fan level (0-7)")]
+    pub level: i32,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct SetFanCurveRequest {
+    #[schemars(description = "Whether the automated fan curve should be active")]
+    pub enabled: bool,
+    #[schemars(
+        description = "Temperature-to-fan-level points (optional when only toggling enabled)"
+    )]
+    pub points: Option<Vec<FanCurvePointInput>>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct GetTlpSettingsRequest {
+    #[schemars(description = "Optional substring filter on TLP key name (case-insensitive)")]
+    pub query: Option<String>,
+    #[schemars(
+        description = "When true, return only settings modified in /etc/tlp.d or /etc/tlp.conf"
+    )]
+    pub only_changed: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct TlpChangeInput {
+    #[schemars(description = "TLP parameter name, e.g. 'CPU_BOOST_ON_PRF'")]
+    pub key: String,
+    #[schemars(description = "New value, or empty string '' to remove the key from the drop-in")]
+    pub value: String,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct PreviewTlpChangesRequest {
+    #[schemars(description = "List of TLP parameter changes to validate and preview")]
+    pub changes: Vec<TlpChangeInput>,
+}
+
 // -- MCP Server handler --
 
 #[derive(Debug, Clone)]
-struct ThinkProVantageHandler;
+struct ThinkProVantageHandler {
+    app: Option<AppHandle>,
+}
+
+impl ThinkProVantageHandler {
+    fn require_app(&self) -> Result<&AppHandle, String> {
+        self.app
+            .as_ref()
+            .ok_or_else(|| "Application handle is unavailable in this server context.".to_string())
+    }
+}
 
 #[tool_router]
 impl ThinkProVantageHandler {
@@ -145,6 +277,71 @@ impl ThinkProVantageHandler {
             }
         }
         "No permission. Grant permissions in ThinkPro Vantage first.".into()
+    }
+
+    #[tool(description = "Get automated fan curve configuration, enabled state, and active mode")]
+    fn get_fan_curve(&self) -> String {
+        let app = match self.require_app() {
+            Ok(app) => app,
+            Err(err) => return err,
+        };
+        let state = app.state::<crate::fan_curve::FanCurveState>();
+        let Ok(guard) = state.lock() else {
+            return "Failed to lock fan curve state".into();
+        };
+        let points = guard
+            .curve_config
+            .points
+            .iter()
+            .map(|p| format!("{}°C -> level {}", p.temp, p.level))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "Enabled: {}\nActive Mode: {:?}\nPoints: {}",
+            guard.curve_config.enabled, guard.mode, points
+        )
+    }
+
+    #[tool(
+        description = "Configure and enable/disable the automated temperature-based fan curve (points: [{temp, level}])"
+    )]
+    fn set_fan_curve(&self, Parameters(req): Parameters<SetFanCurveRequest>) -> String {
+        let app = match self.require_app() {
+            Ok(app) => app,
+            Err(err) => return err,
+        };
+        let parsed_points = match req.points {
+            Some(ref pts) => match validate_fan_curve_points(pts) {
+                Ok(valid) => Some(valid),
+                Err(err) => return err,
+            },
+            None => None,
+        };
+        let state = app.state::<crate::fan_curve::FanCurveState>();
+        let Ok(mut guard) = state.lock() else {
+            return "Failed to lock fan curve state".into();
+        };
+        if let Some(points) = parsed_points {
+            guard.curve_config.points = points;
+        }
+        guard.curve_config.enabled = req.enabled;
+        if req.enabled {
+            guard.mode = crate::fan_curve::FanTargetMode::Curve;
+        } else if guard.mode == crate::fan_curve::FanTargetMode::Curve {
+            guard.mode = crate::fan_curve::FanTargetMode::Auto;
+        }
+        if let Err(err) = crate::fan_curve::save_config_to_store(app, &guard.curve_config) {
+            return format!("Updated in memory, but failed to persist: {}", err);
+        }
+        format!(
+            "Fan curve {} ({} points)",
+            if guard.curve_config.enabled {
+                "enabled"
+            } else {
+                "disabled"
+            },
+            guard.curve_config.points.len()
+        )
     }
 
     #[tool(description = "Get CPU temperature readings from all thermal zones")]
@@ -177,9 +374,6 @@ impl ThinkProVantageHandler {
                 .map(|s| s.trim().to_string())
                 .unwrap_or("N/A".into())
         };
-        // Resolve the threshold files the same way the setter does. Naming them
-        // directly meant this reader picked one spelling while the machine might
-        // only expose the other, reporting N/A for thresholds that work fine.
         let read_path = |p: &str| {
             fs::read_to_string(p)
                 .map(|s| s.trim().to_string())
@@ -205,9 +399,6 @@ impl ThinkProVantageHandler {
         if let Some(err) = validate_battery_thresholds(req.start, req.stop) {
             return err;
         }
-        // Resolved rather than hardcoded: the attribute names differ between the
-        // generic kernel API and thinkpad_acpi's older spelling, and this module
-        // used to name a different pair than battery.rs.
         let Some((start_path, stop_path)) = crate::battery::threshold_paths() else {
             return "This machine exposes no battery charge threshold controls.".to_string();
         };
@@ -224,36 +415,147 @@ impl ThinkProVantageHandler {
         r.join("\n")
     }
 
-    #[tool(description = "Get CPU information: governor, frequency, turbo boost status")]
+    #[tool(
+        description = "Get CPU information: governor, frequency range, available governors, and turbo boost status"
+    )]
     fn get_cpu_info(&self) -> String {
         let mut info = Vec::new();
-        if let Ok(v) = fs::read_to_string("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor") {
-            info.push(format!("Governor: {}", v.trim()));
-        }
-        if let Ok(v) = fs::read_to_string("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq") {
-            if let Ok(k) = v.trim().parse::<u64>() {
-                info.push(format!("Frequency: {} MHz", k / 1000));
+        if let Some(cpu) = crate::performance::get_cpu_info().data {
+            if !cpu.governor.is_empty() {
+                info.push(format!("Governor: {}", cpu.governor));
+            }
+            info.push(format!(
+                "Frequency: {} MHz (range {}-{} MHz)",
+                cpu.current_freq, cpu.min_freq, cpu.max_freq
+            ));
+            if !cpu.available_governors.is_empty() {
+                info.push(format!("Available: {}", cpu.available_governors.join(" ")));
             }
         }
-        if let Ok(v) =
-            fs::read_to_string("/sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors")
-        {
-            info.push(format!("Available: {}", v.trim()));
-        }
-        if let Ok(v) = fs::read_to_string("/sys/devices/system/cpu/intel_pstate/no_turbo") {
+        let turbo = crate::performance::get_turbo_boost_status();
+        if let Some(enabled) = turbo.data {
             info.push(format!(
                 "Turbo Boost: {}",
-                if v.trim() == "0" {
-                    "Enabled"
-                } else {
-                    "Disabled"
-                }
+                if enabled { "Enabled" } else { "Disabled" }
             ));
         }
         if info.is_empty() {
             "No CPU info".into()
         } else {
             info.join("\n")
+        }
+    }
+
+    #[tool(description = "Set the CPU scaling governor (e.g. 'powersave' or 'performance')")]
+    async fn set_cpu_governor(&self, Parameters(req): Parameters<SetCpuGovernorRequest>) -> String {
+        let resp = crate::performance::set_cpu_governor(req.governor).await;
+        if resp.success {
+            resp.data.unwrap_or_else(|| "CPU governor updated".into())
+        } else {
+            resp.error
+                .unwrap_or_else(|| "Failed to set CPU governor".into())
+        }
+    }
+
+    #[tool(description = "Enable or disable CPU Turbo Boost / AMD Core Performance Boost")]
+    async fn set_turbo_boost(&self, Parameters(req): Parameters<SetTurboBoostRequest>) -> String {
+        let resp = crate::performance::set_turbo_boost(req.enabled).await;
+        if resp.success {
+            resp.data.unwrap_or_else(|| "Turbo boost updated".into())
+        } else {
+            resp.error
+                .unwrap_or_else(|| "Failed to set turbo boost".into())
+        }
+    }
+
+    #[tool(
+        description = "Get the active power profile and available profiles (via TLP/power-profiles-daemon)"
+    )]
+    fn get_power_profile(&self) -> String {
+        let resp = crate::performance::get_power_profile();
+        match resp.data {
+            Some(p) => format!(
+                "Current: {}\nAvailable: {}",
+                p.current,
+                p.available.join(", ")
+            ),
+            None => resp
+                .error
+                .unwrap_or_else(|| "Power profile unavailable".into()),
+        }
+    }
+
+    #[tool(
+        description = "Switch the system power profile (e.g. 'low-power', 'balanced', 'performance')"
+    )]
+    async fn set_power_profile(
+        &self,
+        Parameters(req): Parameters<SetPowerProfileRequest>,
+    ) -> String {
+        let resp = crate::performance::set_power_profile(req.profile).await;
+        if resp.success {
+            resp.data.unwrap_or_else(|| "Power profile updated".into())
+        } else {
+            resp.error
+                .unwrap_or_else(|| "Failed to set power profile".into())
+        }
+    }
+
+    #[tool(
+        description = "Get CPU clock bounds, frequency ladder, efficiency knee, and AMD GPU clock levels/ceilings"
+    )]
+    async fn get_clock_limits(&self) -> String {
+        let app = match self.require_app() {
+            Ok(app) => app.clone(),
+            Err(err) => return err,
+        };
+        let resp = crate::performance::get_clock_limits(app).await;
+        match resp.data {
+            Some(data) => serde_json::to_string_pretty(&data)
+                .unwrap_or_else(|e| format!("Serialization error: {}", e)),
+            None => resp
+                .error
+                .unwrap_or_else(|| "Clock limits unavailable".into()),
+        }
+    }
+
+    #[tool(
+        description = "Cap or clear the AMD GPU maximum clock level for a power source ('AC', 'BAT', or 'SAV'). Omit level to clear."
+    )]
+    async fn set_gpu_clock_limit(
+        &self,
+        Parameters(req): Parameters<SetGpuClockLimitRequest>,
+    ) -> String {
+        let app = match self.require_app() {
+            Ok(app) => app.clone(),
+            Err(err) => return err,
+        };
+        let source = match validate_gpu_source(&req.source) {
+            Ok(s) => s,
+            Err(err) => return err,
+        };
+        let resp = match req.level {
+            Some(level) => crate::performance::set_gpu_clock_level(app, source, level).await,
+            None => crate::performance::clear_gpu_clock_cap(app, source).await,
+        };
+        if resp.success {
+            resp.data
+                .unwrap_or_else(|| "GPU clock limit updated".into())
+        } else {
+            resp.error
+                .unwrap_or_else(|| "Failed to update GPU clock limit".into())
+        }
+    }
+
+    #[tool(
+        description = "Get GPU telemetry (name, driver, clock, load, temperature, power, VRAM, DPM level)"
+    )]
+    async fn get_gpu_info(&self) -> String {
+        let resp = crate::overview::get_system_overview().await;
+        match resp.data.and_then(|o| o.gpu) {
+            Some(gpu) => serde_json::to_string_pretty(&gpu)
+                .unwrap_or_else(|e| format!("Serialization error: {}", e)),
+            None => "No GPU telemetry reported".into(),
         }
     }
 
@@ -269,6 +571,9 @@ impl ThinkProVantageHandler {
         let mut info = Vec::new();
         if let Ok(v) = fs::read_to_string("/etc/hostname") {
             info.push(format!("Hostname: {}", v.trim()));
+        }
+        if let Ok(v) = fs::read_to_string("/proc/sys/kernel/osrelease") {
+            info.push(format!("Kernel: {}", v.trim()));
         }
         if let Ok(v) = fs::read_to_string("/etc/os-release") {
             for l in v.lines() {
@@ -296,6 +601,132 @@ impl ThinkProVantageHandler {
         } else {
             info.join("\n")
         }
+    }
+
+    #[tool(
+        description = "Get full hardware overview: ThinkPad model/BIOS, CPU, GPU, memory, storage, and battery/AC telemetry"
+    )]
+    async fn get_system_overview(&self) -> String {
+        let resp = crate::overview::get_system_overview().await;
+        match resp.data {
+            Some(overview) => serde_json::to_string_pretty(&overview)
+                .unwrap_or_else(|e| format!("Serialization error: {}", e)),
+            None => resp
+                .error
+                .unwrap_or_else(|| "System overview unavailable".into()),
+        }
+    }
+
+    #[tool(
+        description = "Get real-time system monitor stats: per-core CPU%, load averages, RAM/swap, disks, network I/O, and top processes"
+    )]
+    async fn get_system_monitor(&self) -> String {
+        let resp = crate::monitor::get_system_monitor().await;
+        match resp.data {
+            Some(mon) => serde_json::to_string_pretty(&mon)
+                .unwrap_or_else(|e| format!("Serialization error: {}", e)),
+            None => resp
+                .error
+                .unwrap_or_else(|| "System monitor unavailable".into()),
+        }
+    }
+
+    #[tool(
+        description = "Run Power Doctor & ownership arbiter: inspect daemon conflicts (TLP, power-profiles-daemon, lactd, scx_loader), config warnings, and remedies"
+    )]
+    async fn diagnose_power_management(&self) -> String {
+        let owners = crate::power::arbiter::power_owners().data;
+        let doctor = crate::power::doctor::power_doctor().await.data;
+        serde_json::to_string_pretty(&serde_json::json!({
+            "ownership": owners,
+            "diagnosis": doctor,
+        }))
+        .unwrap_or_else(|e| format!("Serialization error: {}", e))
+    }
+
+    #[tool(
+        description = "Inspect effective TLP configuration and provenance (filterable by key substring or changed-from-default)"
+    )]
+    fn get_tlp_settings(&self, Parameters(req): Parameters<GetTlpSettingsRequest>) -> String {
+        let cfg = crate::power::tlp::tlp_config();
+        let Some(data) = cfg.data else {
+            return cfg
+                .error
+                .unwrap_or_else(|| "TLP configuration unavailable".into());
+        };
+        if !data.available {
+            return data.reason.unwrap_or_else(|| "TLP is not installed".into());
+        }
+        let query = req.query.as_deref().map(|q| q.trim().to_ascii_uppercase());
+        let only_changed = req.only_changed.unwrap_or(false);
+        let mut rows = Vec::new();
+        for (key, value) in &data.values {
+            if let Some(ref q) = query {
+                if !q.is_empty() && !key.contains(q) {
+                    continue;
+                }
+            }
+            let prov = data.provenance.get(key);
+            if only_changed && prov.map(|p| p.origin.as_str()) == Some("defaults") {
+                continue;
+            }
+            rows.push(serde_json::json!({
+                "key": key,
+                "value": value,
+                "origin": prov.map(|p| p.origin.as_str()).unwrap_or("unknown"),
+                "path": prov.map(|p| p.path.as_str()).unwrap_or(""),
+                "line": prov.map(|p| p.line).unwrap_or(0),
+            }));
+        }
+        let total = rows.len();
+        const MAX_ROWS: usize = 60;
+        let truncated = total > MAX_ROWS;
+        rows.truncate(MAX_ROWS);
+        serde_json::to_string_pretty(&serde_json::json!({
+            "total_matching": total,
+            "truncated": truncated,
+            "warnings": data.warnings,
+            "settings": rows,
+        }))
+        .unwrap_or_else(|e| format!("Serialization error: {}", e))
+    }
+
+    #[tool(
+        description = "Validate and dry-run preview proposed TLP drop-in changes against the host TLP schema and /etc/tlp.conf overrides"
+    )]
+    async fn preview_tlp_changes(
+        &self,
+        Parameters(req): Parameters<PreviewTlpChangesRequest>,
+    ) -> String {
+        let changes: Vec<crate::power::writer::Change> = req
+            .changes
+            .into_iter()
+            .map(|c| crate::power::writer::Change {
+                key: c.key,
+                value: c.value,
+            })
+            .collect();
+        let resp = crate::power::writer::power_preview_changes(changes).await;
+        match resp.data {
+            Some(preview) => serde_json::to_string_pretty(&preview)
+                .unwrap_or_else(|e| format!("Serialization error: {}", e)),
+            None => resp.error.unwrap_or_else(|| "TLP preview failed".into()),
+        }
+    }
+
+    #[tool(
+        description = "Get security and biometric status: ClamAV antivirus, PAM authentication health, and fingerprint reader overview"
+    )]
+    async fn get_security_status(&self) -> String {
+        let av = crate::security::get_security_status().await.data;
+        let pam = crate::pam::check_pam_health();
+        let bio = crate::biometrics::get_biometric_overview();
+        serde_json::to_string_pretty(&serde_json::json!({
+            "antivirus": av,
+            "pam": pam,
+            "biometrics": bio,
+        }))
+        .unwrap_or_else(|e| format!("Serialization error: {}", e))
     }
 }
 
@@ -348,8 +779,11 @@ impl ServerHandler for ThinkProVantageHandler {
         // field we care about.
         let mut info = ServerConfig::default();
         info.instructions = Some(
-            "ThinkPro Vantage MCP Server - monitor and control ThinkPad hardware: fan speed and \
-             status, CPU temperature and governor, battery info and charge thresholds."
+            "ThinkPro Vantage MCP Server - monitor and control ThinkPad hardware: \
+             system overview and live monitor, fan speed and automated fan curves, \
+             CPU governor/turbo boost/temperatures, power profiles, CPU/GPU clock limits, \
+             battery info and charge thresholds, TLP diagnostics/config preview, \
+             and security/PAM/biometric status."
                 .into(),
         );
         info
@@ -387,6 +821,7 @@ pub async fn get_mcp_status(
 
 #[tauri::command]
 pub async fn start_mcp_server(
+    app: AppHandle,
     state: tauri::State<'_, McpState>,
     host: String,
     port: u16,
@@ -451,6 +886,7 @@ pub async fn start_mcp_server(
         }
     };
 
+    let app_for_service = app.clone();
     tokio::spawn(async move {
         println!(
             "[MCP] Starting Streamable HTTP server on http://{}/mcp",
@@ -458,7 +894,11 @@ pub async fn start_mcp_server(
         );
 
         let service = StreamableHttpService::new(
-            || Ok(ThinkProVantageHandler),
+            move || {
+                Ok(ThinkProVantageHandler {
+                    app: Some(app_for_service.clone()),
+                })
+            },
             Arc::new(LocalSessionManager::default()),
             config,
         );
@@ -756,5 +1196,51 @@ mod tests {
         assert_eq!(json["success"], false);
         assert!(json["data"].is_null());
         assert_eq!(json["error"], "something broke");
+    }
+
+    #[test]
+    fn gpu_source_validation_accepts_known_aliases_and_rejects_unknown() {
+        assert_eq!(
+            validate_gpu_source("ac").unwrap(),
+            crate::settings::GpuPowerSource::Ac
+        );
+        assert_eq!(
+            validate_gpu_source("PRF").unwrap(),
+            crate::settings::GpuPowerSource::Ac
+        );
+        assert_eq!(
+            validate_gpu_source("BAT").unwrap(),
+            crate::settings::GpuPowerSource::Bat
+        );
+        assert_eq!(
+            validate_gpu_source("bal").unwrap(),
+            crate::settings::GpuPowerSource::Bat
+        );
+        assert_eq!(
+            validate_gpu_source("SAV").unwrap(),
+            crate::settings::GpuPowerSource::Sav
+        );
+        assert!(validate_gpu_source("auto").is_err());
+    }
+
+    #[test]
+    fn fan_curve_validation_checks_bounds_duplicates_and_sorts() {
+        let valid = validate_fan_curve_points(&[
+            FanCurvePointInput { temp: 70, level: 5 },
+            FanCurvePointInput { temp: 45, level: 1 },
+        ])
+        .unwrap();
+        assert_eq!(valid.len(), 2);
+        assert_eq!(valid[0].temp, 45);
+        assert_eq!(valid[1].temp, 70);
+
+        assert!(validate_fan_curve_points(&[]).is_err());
+        assert!(validate_fan_curve_points(&[FanCurvePointInput { temp: 15, level: 1 }]).is_err());
+        assert!(validate_fan_curve_points(&[FanCurvePointInput { temp: 50, level: 8 }]).is_err());
+        assert!(validate_fan_curve_points(&[
+            FanCurvePointInput { temp: 50, level: 1 },
+            FanCurvePointInput { temp: 50, level: 2 },
+        ])
+        .is_err());
     }
 }

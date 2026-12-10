@@ -55,13 +55,10 @@
       <h3>Clock Limits</h3>
     </div>
     <p class="card-description">
-      The fastest and the slowest the CPU may run, saved separately for each power source. These are
-      TLP's own settings — CPU_SCALING_MAX_FREQ_ON_AC and its neighbours — and the same values the
-      Power view edits. TLP applies them itself on every boot and again whenever the machine
-      switches between mains and battery, so a limit set here holds without this app running.
-      Lowering the CPU ceiling is the main lever on heat and fan noise: the machine stays quiet and
-      lasts longer on battery, and you give up the short bursts that make a heavy page or a big
-      build feel instant. Nothing here reaches TLP until you press <strong>Apply now</strong>.
+      The fastest and slowest the CPU may run, saved per power source via TLP (
+      <code>CPU_SCALING_MAX_FREQ_ON_*</code>). Lowering the ceiling cuts heat and fan noise on
+      reboot and across AC/battery switches. Nothing changes until you press
+      <strong>Apply now</strong>.
     </p>
     <div class="clock-cards">
       <!-- One card per power source. TLP stores its ceilings per source, not per
@@ -90,11 +87,7 @@
             />
             <span class="clock-knee" data-role="cpu-knee" hidden></span>
           </div>
-          <p class="clock-hint">
-            The top of the slider is this CPU's fastest clock, which means no ceiling at all, and
-            every stop below it is a frequency this CPU actually has. Slide it down to cap how fast
-            the CPU may run while the machine is on mains power.
-          </p>
+          <p class="clock-hint">Cap peak clock speed while on mains power.</p>
           <p class="clock-hint clock-knee-note" data-role="cpu-knee-note" hidden></p>
         </div>
 
@@ -112,11 +105,7 @@
             step="1"
             value="0"
           />
-          <p class="clock-hint">
-            A floor under the clock, on mains power: raising it keeps the machine responsive under
-            light load and burns more power the rest of the time. The lowest end is the hardware
-            floor.
-          </p>
+          <p class="clock-hint">Minimum clock floor on mains power (default: hardware floor).</p>
         </div>
 
         <p class="clock-hint clock-source-note" data-role="source" hidden></p>
@@ -151,11 +140,7 @@
             />
             <span class="clock-knee" data-role="cpu-knee" hidden></span>
           </div>
-          <p class="clock-hint">
-            The top of the slider is this CPU's fastest clock, which means no ceiling at all, and
-            every stop below it is a frequency this CPU actually has. Slide it down to cap how fast
-            the CPU may run on battery power.
-          </p>
+          <p class="clock-hint">Cap peak clock speed on battery to save power and heat.</p>
           <p class="clock-hint clock-knee-note" data-role="cpu-knee-note" hidden></p>
         </div>
 
@@ -173,10 +158,7 @@
             step="1"
             value="0"
           />
-          <p class="clock-hint">
-            A floor under the clock, on battery power: raising it keeps the machine responsive under
-            light load and drains sooner the rest of the time. The lowest end is the hardware floor.
-          </p>
+          <p class="clock-hint">Minimum clock floor on battery (default: hardware floor).</p>
         </div>
 
         <p class="clock-hint clock-source-note" data-role="source" hidden></p>
@@ -211,11 +193,7 @@
             />
             <span class="clock-knee" data-role="cpu-knee" hidden></span>
           </div>
-          <p class="clock-hint">
-            The top of the slider is this CPU's fastest clock, which means no ceiling at all, and
-            every stop below it is a frequency this CPU actually has. Slide it down to cap how fast
-            the CPU may run in the power-saver profile.
-          </p>
+          <p class="clock-hint">Cap peak clock speed in the power-saver profile.</p>
           <p class="clock-hint clock-knee-note" data-role="cpu-knee-note" hidden></p>
         </div>
 
@@ -233,11 +211,7 @@
             step="1"
             value="0"
           />
-          <p class="clock-hint">
-            A floor under the clock in the power-saver profile: raising it keeps the machine
-            responsive under light load and drains sooner the rest of the time. The lowest end is
-            the hardware floor.
-          </p>
+          <p class="clock-hint">Minimum clock floor in power-saver (default: hardware floor).</p>
         </div>
 
         <p class="clock-hint clock-source-note" data-role="source" hidden></p>

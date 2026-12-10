@@ -17,84 +17,31 @@ body {
   line-height: 1.5;
 }
 
-/* Rounded window container */
-.window-container {
-  background: var(--bg-primary);
-  border-radius: 12px;
-  border: 1px solid var(--border-color);
-  overflow: hidden;
-  height: 100vh;
-  display: flex;
-  flex-direction: column;
-}
+/* Shell layout (.window-container, .main-content, .page-header, .content-view)
+   lives in shell.css so common.css cannot override shell tokens. */
 
-.main-content {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  background: var(--bg-primary);
-}
-
-/* Page Header */
-.page-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 24px 32px;
-  border-bottom: 1px solid var(--border-color);
-  background: var(--bg-secondary);
-}
-
-.page-title-section h1 {
-  font-size: 24px;
-  font-weight: 700;
-  color: var(--text-primary);
-  margin-bottom: 4px;
-}
-
-.page-title-section p {
-  font-size: 13px;
-  color: var(--text-secondary);
-}
-
-/* Content Views */
-#views-container {
-  flex: 1;
-  overflow: hidden;
-  position: relative;
-}
-
-.content-view {
-  position: absolute;
-  inset: 0;
-  overflow: hidden auto;
-  padding: 32px;
-}
-
-/* Feature Views */
 .feature-view {
   flex: 1;
   overflow-y: auto;
-  padding: 32px;
+  padding: var(--sp-5) var(--sp-6);
   max-width: 1400px;
   margin: 0 auto;
   width: 100%;
 }
 
 .view-header {
-  margin-bottom: 32px;
+  margin-bottom: var(--sp-5);
 }
 
 .view-header h2 {
-  font-size: 24px;
+  font-size: 22px;
   font-weight: 700;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
   color: var(--text-primary);
 }
 
 .view-subtitle {
-  font-size: 14px;
+  font-size: 13px;
   color: var(--text-secondary);
 }
 

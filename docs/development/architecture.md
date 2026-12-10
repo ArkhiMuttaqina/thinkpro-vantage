@@ -113,10 +113,4 @@ cargo test              # Rust tests (from src-tauri/)
 
 ## Version Bumping
 
-Version must be updated in 4 files before release:
-- `package.json`
-- `package-lock.json` (2 occurrences at top)
-- `src-tauri/Cargo.toml`
-- `src-tauri/tauri.conf.json`
-
-After committing, tag with `git tag vX.Y.Z` and push — GitHub Actions builds and publishes release artifacts.
+Use `./scripts/bump-version.sh X.Y.Z` (and verify with `./scripts/bump-version.sh --check`) — never hand-edit version numbers. It updates all version declarations and refreshes `src-tauri/Cargo.lock`. See [Release Procedure](./release.md) for the full workflow.

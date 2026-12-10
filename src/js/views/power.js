@@ -423,6 +423,9 @@ const LABEL_OVERRIDES = {
   RUNTIME_PM_DENYLIST: 'PCIe addresses excluded from autosuspend',
   RUNTIME_PM_DRIVER_DENYLIST: 'Drivers excluded from autosuspend',
   DEVICES_TO_DISABLE_ON_BAT_NOT_IN_USE: 'Radios to switch off on battery when idle',
+  DEVICES_TO_DISABLE_ON_PRF_NOT_IN_USE: 'Radios to switch off on AC (performance) when idle',
+  DEVICES_TO_DISABLE_ON_BAL_NOT_IN_USE: 'Radios to switch off on battery (balanced) when idle',
+  DEVICES_TO_DISABLE_ON_SAV_NOT_IN_USE: 'Radios to switch off in power saver when idle',
   CPU_MIN_PERF: 'CPU minimum performance',
   CPU_MAX_PERF: 'CPU maximum performance',
   TLP_ENABLE: 'TLP power management',
@@ -446,7 +449,9 @@ const LABEL_OVERRIDES = {
 /** Words a key is built from, in the form a person reads them. */
 const WORD_MAP = {
   ac: 'AC',
+  prf: 'AC',
   bat: 'battery',
+  bal: 'battery',
   sav: 'power saver',
   tlp: 'TLP',
   cpu: 'CPU',

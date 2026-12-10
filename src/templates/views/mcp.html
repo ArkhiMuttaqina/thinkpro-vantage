@@ -3,8 +3,9 @@
   <div class="mcp-card">
     <h3>MCP Server</h3>
     <p class="mcp-description">
-      The MCP (Model Context Protocol) server lets AI assistants monitor and control your ThinkPad:
-      fan speed, battery, CPU, temperatures, and more.
+      The built-in Streamable HTTP MCP server exposes ThinkPad telemetry, fan curves, power
+      profiles, clock ceilings, battery thresholds, TLP diagnostics, and security checks to local AI
+      assistants.
     </p>
 
     <div class="mcp-settings-row">
@@ -25,39 +26,124 @@
 
   <!-- Available Tools -->
   <div class="mcp-card">
-    <h3>Available Tools</h3>
-    <div class="mcp-tools-grid">
-      <div class="mcp-tool-item">
-        <strong>get_fan_status</strong>
-        <span>Fan speed (RPM), level, status</span>
+    <div class="mcp-card-head">
+      <h3>Available Capabilities</h3>
+      <span class="mcp-count-badge">23 tools</span>
+    </div>
+
+    <div class="mcp-capability-group">
+      <h4>Telemetry &amp; Hardware</h4>
+      <div class="mcp-tools-grid">
+        <div class="mcp-tool-item">
+          <strong>get_system_overview</strong>
+          <span>ThinkPad model, BIOS, CPU, GPU, RAM, storage, battery</span>
+        </div>
+        <div class="mcp-tool-item">
+          <strong>get_system_monitor</strong>
+          <span>Live per-core CPU%, load, disks, network, top processes</span>
+        </div>
+        <div class="mcp-tool-item">
+          <strong>get_gpu_info</strong>
+          <span>GPU clock, load, temp, power, VRAM, DPM level</span>
+        </div>
+        <div class="mcp-tool-item">
+          <strong>get_cpu_temperature</strong>
+          <span>All thermal zone readings</span>
+        </div>
+        <div class="mcp-tool-item">
+          <strong>get_memory_info</strong>
+          <span>RAM and swap usage from /proc/meminfo</span>
+        </div>
+        <div class="mcp-tool-item">
+          <strong>get_system_info</strong>
+          <span>Hostname, kernel version, OS, CPU model</span>
+        </div>
       </div>
-      <div class="mcp-tool-item">
-        <strong>set_fan_speed</strong>
-        <span>Set auto, full-speed, or level 0-7</span>
+    </div>
+
+    <div class="mcp-capability-group">
+      <h4>Cooling &amp; Fan Curves</h4>
+      <div class="mcp-tools-grid">
+        <div class="mcp-tool-item">
+          <strong>get_fan_status</strong>
+          <span>Fan speed (RPM), level, status</span>
+        </div>
+        <div class="mcp-tool-item">
+          <strong>set_fan_speed</strong>
+          <span>Set auto, full-speed, or level 0-7</span>
+        </div>
+        <div class="mcp-tool-item">
+          <strong>get_fan_curve</strong>
+          <span>Read automated temp-to-level curve and mode</span>
+        </div>
+        <div class="mcp-tool-item">
+          <strong>set_fan_curve</strong>
+          <span>Configure and toggle automated fan curve</span>
+        </div>
       </div>
-      <div class="mcp-tool-item">
-        <strong>get_cpu_temperature</strong>
-        <span>All thermal zone readings</span>
+    </div>
+
+    <div class="mcp-capability-group">
+      <h4>Power, Performance &amp; Clocks</h4>
+      <div class="mcp-tools-grid">
+        <div class="mcp-tool-item">
+          <strong>get_cpu_info</strong>
+          <span>Governor, frequency range, Intel/AMD boost status</span>
+        </div>
+        <div class="mcp-tool-item">
+          <strong>set_cpu_governor</strong>
+          <span>Switch CPU governor (powersave, performance, etc.)</span>
+        </div>
+        <div class="mcp-tool-item">
+          <strong>set_turbo_boost</strong>
+          <span>Toggle Intel Turbo Boost / AMD Core Boost</span>
+        </div>
+        <div class="mcp-tool-item">
+          <strong>get_power_profile</strong>
+          <span>Active and available system power profiles</span>
+        </div>
+        <div class="mcp-tool-item">
+          <strong>set_power_profile</strong>
+          <span>Switch profile (low-power, balanced, performance)</span>
+        </div>
+        <div class="mcp-tool-item">
+          <strong>get_clock_limits</strong>
+          <span>CPU frequency ladder, efficiency knee, GPU ceilings</span>
+        </div>
+        <div class="mcp-tool-item">
+          <strong>set_gpu_clock_limit</strong>
+          <span>Cap or clear AMD GPU max clock per AC/BAT/SAV</span>
+        </div>
       </div>
-      <div class="mcp-tool-item">
-        <strong>get_battery_info</strong>
-        <span>Status, capacity, health, thresholds</span>
-      </div>
-      <div class="mcp-tool-item">
-        <strong>set_battery_thresholds</strong>
-        <span>Set charge start/stop percentages</span>
-      </div>
-      <div class="mcp-tool-item">
-        <strong>get_cpu_info</strong>
-        <span>Governor, frequency, turbo boost</span>
-      </div>
-      <div class="mcp-tool-item">
-        <strong>get_memory_info</strong>
-        <span>RAM usage details</span>
-      </div>
-      <div class="mcp-tool-item">
-        <strong>get_system_info</strong>
-        <span>Hostname, kernel, OS, CPU model</span>
+    </div>
+
+    <div class="mcp-capability-group">
+      <h4>Battery, TLP Diagnostics &amp; Security</h4>
+      <div class="mcp-tools-grid">
+        <div class="mcp-tool-item">
+          <strong>get_battery_info</strong>
+          <span>Status, capacity, cycle count, charge thresholds</span>
+        </div>
+        <div class="mcp-tool-item">
+          <strong>set_battery_thresholds</strong>
+          <span>Set charge start/stop percentages</span>
+        </div>
+        <div class="mcp-tool-item">
+          <strong>diagnose_power_management</strong>
+          <span>Power Doctor &amp; daemon conflict diagnosis</span>
+        </div>
+        <div class="mcp-tool-item">
+          <strong>get_tlp_settings</strong>
+          <span>Inspect TLP config, provenance, and warnings</span>
+        </div>
+        <div class="mcp-tool-item">
+          <strong>preview_tlp_changes</strong>
+          <span>Validate and dry-run preview TLP drop-in edits</span>
+        </div>
+        <div class="mcp-tool-item">
+          <strong>get_security_status</strong>
+          <span>ClamAV antivirus, PAM health, and biometrics</span>
+        </div>
       </div>
     </div>
   </div>
@@ -90,7 +176,7 @@ claude mcp add --transport http thinkpro-vantage http://127.0.0.1:8779/mcp</pre
 {
   "mcpServers": {
     "thinkpro-vantage": {
-      "type": "sse",
+      "type": "http",
       "url": "http://127.0.0.1:8779/mcp"
     }
   }
@@ -168,10 +254,10 @@ Server URL: http://127.0.0.1:8779/mcp</pre
     </div>
 
     <div class="mcp-tab-content" id="tab-other">
-      <p>For any MCP-compatible client, configure an SSE server with:</p>
+      <p>For any MCP-compatible client, configure a Streamable HTTP server with:</p>
       <pre class="mcp-config">
 URL: http://127.0.0.1:8779/mcp
-Transport: SSE (Server-Sent Events)</pre
+Transport: Streamable HTTP</pre
       >
       <p class="mcp-note">
         Works with any tool supporting the

@@ -21,9 +21,9 @@ When a session mixes these, take the highest level.
 ```
 
 `bump-version.sh` edits every version declaration (package.json,
-package-lock.json ×2, Cargo.toml, tauri.conf.json, AUR PKGBUILD, COPR spec,
-Debian changelog) and refreshes Cargo.lock. `--check` is what CI runs to catch
-a half-bumped tree before it ships.
+package-lock.json ×2, Cargo.toml, tauri.conf.json, AUR PKGBUILD, COPR spec),
+refreshes Cargo.lock, and updates `CHANGELOG.md` via `scripts/generate-changelog.sh`.
+`--check` is what CI runs to catch a half-bumped tree before it ships.
 
 ## 3. Commit, tag, push
 
@@ -35,8 +35,9 @@ git push && git push --tags
 ```
 
 The `v*` tag fires `.github/workflows/release.yml`: `ci` (tests) → `build`
-(deb/rpm/AppImage × amd64/arm64) → `release` (GitHub Release + APT repo update
-on `gh-pages`).
+(deb/rpm/AppImage × amd64/arm64) → `release` (categorized `release-notes.md`
+via `scripts/generate-changelog.sh`, GitHub Release, `CHANGELOG.md` sync on `main`
+if missing, and APT repo update on `gh-pages`).
 
 ## 4. Verify
 

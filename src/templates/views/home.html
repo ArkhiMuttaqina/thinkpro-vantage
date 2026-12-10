@@ -2,27 +2,53 @@
   <!-- What the machine is. The model is the largest thing on the page. -->
   <section class="overview-identity" id="overview-identity" aria-busy="true">
     <div class="overview-identity-main">
-      <span class="overview-eyebrow" id="overview-vendor">Reading hardware…</span>
+      <div class="overview-eyebrow-row">
+        <span class="overview-eyebrow" id="overview-vendor">Reading hardware…</span>
+        <span class="overview-dot" aria-hidden="true"></span>
+        <span class="overview-meta-inline" id="overview-model-code"></span>
+        <span class="overview-meta-inline" id="overview-bios"></span>
+      </div>
       <h1 class="overview-model" id="overview-model">—</h1>
-      <p class="overview-subline">
-        <span id="overview-model-code"></span>
-        <span id="overview-bios"></span>
-      </p>
     </div>
     <div class="overview-identity-side">
       <div class="overview-serial">
-        <span class="overview-label">Serial number</span>
-        <span class="overview-serial-value" id="overview-serial">Not read yet</span>
+        <span class="overview-label">Serial</span>
+        <span class="overview-serial-value" id="overview-serial">On demand</span>
       </div>
       <button
         type="button"
         class="overview-btn"
         id="btn-copy-serial"
-        title="Copy this machine's serial number"
+        title="Read and copy this machine's serial number"
       >
         Copy serial
       </button>
     </div>
+  </section>
+
+  <!-- Power profile & battery/AC strip right where you reach for it -->
+  <section
+    class="overview-card overview-card-wide overview-power-strip"
+    id="overview-power"
+    aria-busy="true"
+  >
+    <header class="overview-card-head">
+      <div class="overview-power-head-left">
+        <h2>Power &amp; Battery</h2>
+        <span class="overview-chip" id="power-source">—</span>
+      </div>
+      <div
+        class="overview-profiles"
+        id="overview-profiles"
+        role="group"
+        aria-label="Power profile"
+      ></div>
+    </header>
+    <div class="overview-bar" aria-hidden="true">
+      <div class="overview-bar-fill" id="power-bar"></div>
+    </div>
+    <dl class="overview-metrics overview-metrics-wide" id="power-metrics"></dl>
+    <p class="overview-note" id="power-note"></p>
   </section>
 
   <div class="overview-grid">
@@ -32,6 +58,9 @@
         <span class="overview-chip" id="cpu-governor">—</span>
       </header>
       <p class="overview-primary" id="cpu-model">Reading…</p>
+      <div class="overview-bar" aria-hidden="true">
+        <div class="overview-bar-fill" id="cpu-bar"></div>
+      </div>
       <dl class="overview-metrics" id="cpu-metrics"></dl>
     </section>
 
@@ -41,6 +70,9 @@
         <span class="overview-chip" id="gpu-driver">—</span>
       </header>
       <p class="overview-primary" id="gpu-name">Reading…</p>
+      <div class="overview-bar" aria-hidden="true">
+        <div class="overview-bar-fill" id="gpu-bar"></div>
+      </div>
       <dl class="overview-metrics" id="gpu-metrics"></dl>
     </section>
 
@@ -65,19 +97,4 @@
       <dl class="overview-metrics" id="storage-metrics"></dl>
     </section>
   </div>
-
-  <section class="overview-card overview-card-wide" id="overview-power" aria-busy="true">
-    <header class="overview-card-head">
-      <h2>Power</h2>
-      <span class="overview-chip" id="power-source">—</span>
-    </header>
-    <div
-      class="overview-profiles"
-      id="overview-profiles"
-      role="group"
-      aria-label="Power profile"
-    ></div>
-    <dl class="overview-metrics overview-metrics-wide" id="power-metrics"></dl>
-    <p class="overview-note" id="power-note"></p>
-  </section>
 </div>
