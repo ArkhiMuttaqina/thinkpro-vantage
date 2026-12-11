@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-11
+
+### Highlights & Capabilities
+
+- New Tauri commands: `updater::auto_resolve_configs`, `updater::check_for_updates`, `updater::install_app_update`, `updater::remove_local_shadow_binary`
+
+### Features
+
+- add in-app auto-update, config auto-resolve with warnings, and multi-distro upgrade ([a663eec](https://github.com/ArkhiMuttaqina/thinkpro-vantage/commit/a663eec47077c60710aeb6b4268d2f5b2cfe4768))
+
+**Full Changelog:** [v0.4.0...v0.5.0](https://github.com/ArkhiMuttaqina/thinkpro-vantage/compare/v0.4.0...v0.5.0)
+
 ## [0.4.0] - 2026-12-11
 
 ### Highlights & Capabilities
