@@ -1,29 +1,29 @@
 Package: thinkpro-vantage
-Version: 0.3.0
+Version: 0.4.0
 Architecture: amd64
 Maintainer: Viet Anh Nguyen, Arkhi Muttaqina
-Installed-Size: 30521
+Installed-Size: 31200
 Depends: libayatana-appindicator3-1, libwebkit2gtk-4.1-0, libgtk-3-0
-Filename: ./thinkpro-vantage_v0.3.0_amd64.deb
-Size: 9341976
-MD5sum: a02328c6991bfadaa15d182c2467d4f8
-SHA1: a90fee8cf9c9582c2cb90b950372c2a8dcac4d66
-SHA256: 5b3d8392ca879a40a91fe99bf9f70d235b4016b95c7c03d9f296be54bea49a74
+Filename: ./thinkpro-vantage_v0.4.0_amd64.deb
+Size: 9512086
+MD5sum: 01edc86400f9be2f6efecf326afb9e37
+SHA1: 26e0fd9ec8bcab54575e9266029d1949052431a4
+SHA256: f0c8e2a5e413283a306bad017bf425d24dbcfce118c3c1857210a2288b5bb319
 Priority: optional
 Description: ThinkPro Vantage - ThinkPad utilities for Linux: fan control, battery care, power profiles, system monitoring
  (none)
 
 Package: thinkpro-vantage
-Version: 0.3.0
+Version: 0.4.0
 Architecture: arm64
 Maintainer: Viet Anh Nguyen, Arkhi Muttaqina
-Installed-Size: 29118
+Installed-Size: 29765
 Depends: libayatana-appindicator3-1, libwebkit2gtk-4.1-0, libgtk-3-0
-Filename: ./thinkpro-vantage_v0.3.0_arm64.deb
-Size: 9534362
-MD5sum: 134ef2ff16eed13cdeb66fa7b667d92c
-SHA1: ee22f9138204c523b1bb0bf2dd3a430d6756d29b
-SHA256: 9647e7aa436828cc8a39a3e9b275c7cb183d1b7c3dde63813efc509e8b2b0bb2
+Filename: ./thinkpro-vantage_v0.4.0_arm64.deb
+Size: 9712688
+MD5sum: b26d214fdb06de176474106ad8665612
+SHA1: 6ff86c5bdbe823d9d8acdb35c672fb0de7405816
+SHA256: 4d6652419186fb5cb434999e9a58021bb1355cdae4d4023e2bb154999a745f2f
 Priority: optional
 Description: ThinkPro Vantage - ThinkPad utilities for Linux: fan control, battery care, power profiles, system monitoring
  (none)
