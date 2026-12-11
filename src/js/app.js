@@ -30,7 +30,7 @@ import { mountAppVersion } from './ui.js';
 import { setupFeatureNavigation } from './navigation.js';
 import { setupFanControl, checkInitialPermissions } from './views/fan.js';
 import { setupHomeActions, startHomePolling } from './views/home.js';
-import { setupSettingsHandlers } from './views/settings.js';
+import { setupSettingsHandlers, runStartupChecks } from './views/settings.js';
 import { setupBatteryHandlers } from './views/battery.js';
 import { setupSecurityHandlers } from './views/security.js';
 import { setupAboutDialog } from './about.js';
@@ -212,6 +212,12 @@ async function initializeApp() {
   } catch (error) {
     console.error('[ThinkPro Vantage] Could not report ready state:', error);
   }
+
+  // Run startup configuration auto-resolve & update checks asynchronously after
+  // reporting readiness so boot never stalls on offline/headless environments.
+  runStartupChecks().catch((error) => {
+    console.warn('[ThinkPro Vantage] Startup checks failed:', error);
+  });
 }
 
 window.addEventListener('DOMContentLoaded', initializeApp);

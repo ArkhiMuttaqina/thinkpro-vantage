@@ -121,6 +121,16 @@ pub struct AppSettings {
     pub auto_start: bool,
     pub minimize_to_tray: bool,
     pub theme: String,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
+    #[serde(default)]
+    pub auto_install_updates: bool,
+    #[serde(default = "default_true")]
+    pub auto_resolve_config: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for AppSettings {
@@ -163,6 +173,9 @@ impl Default for AppSettings {
             auto_start: true,
             minimize_to_tray: true,
             theme: "system".to_string(),
+            auto_check_updates: true,
+            auto_install_updates: false,
+            auto_resolve_config: true,
         }
     }
 }
@@ -483,6 +496,19 @@ pub async fn update_setting(
         }
         "minimize_to_tray" => {
             settings.minimize_to_tray = value.as_bool().ok_or("Invalid minimize_to_tray value")?;
+        }
+        "auto_check_updates" => {
+            settings.auto_check_updates =
+                value.as_bool().ok_or("Invalid auto_check_updates value")?;
+        }
+        "auto_install_updates" => {
+            settings.auto_install_updates = value
+                .as_bool()
+                .ok_or("Invalid auto_install_updates value")?;
+        }
+        "auto_resolve_config" => {
+            settings.auto_resolve_config =
+                value.as_bool().ok_or("Invalid auto_resolve_config value")?;
         }
         _ => return Err(format!("Unknown setting key: {}", key)),
     }

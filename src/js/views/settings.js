@@ -1,12 +1,17 @@
 // Settings & Backup View
 import { showStatus } from '../utils.js';
 import { applyAllSettings } from '../settingsManager.js';
+import { toast, runWithState, errorText } from '../ui.js';
 
 const invoke = (...args) => window.__TAURI__?.core?.invoke(...args);
+const getAppVersion = () => window.__TAURI__?.app?.getVersion?.();
 
 let statusTimeout = null;
 let gnomeStatusTimeout = null;
+let updatesStatusTimeout = null;
 let currentGnomeStatus = null;
+let cachedUpdateInfo = null;
+let cachedConfigReport = null;
 
 export function setupSettingsHandlers() {
   const btnExport = document.getElementById('btn-export-settings');
@@ -36,6 +41,44 @@ export function setupSettingsHandlers() {
   }
 
   setupGnomeExtensionHandlers();
+  setupUpdaterHandlers();
+}
+
+function setupUpdaterHandlers() {
+  const bindPrefToggle = (id, settingKey) => {
+    const el = document.getElementById(id);
+    if (!el) {
+      return;
+    }
+    el.addEventListener('change', async () => {
+      try {
+        await invoke('update_setting', { key: settingKey, value: el.checked });
+        showUpdatesBanner('Update preference saved.', 'success');
+      } catch (error) {
+        el.checked = !el.checked;
+        showUpdatesBanner(`Could not save preference: ${errorText(error)}`, 'error');
+      }
+    });
+  };
+
+  bindPrefToggle('toggle-auto-check-updates', 'auto_check_updates');
+  bindPrefToggle('toggle-auto-install-updates', 'auto_install_updates');
+  bindPrefToggle('toggle-auto-resolve-config', 'auto_resolve_config');
+
+  const btnCheck = document.getElementById('btn-check-updates');
+  if (btnCheck) {
+    btnCheck.addEventListener('click', () => handleCheckForUpdates(btnCheck));
+  }
+
+  const btnInstall = document.getElementById('btn-install-update');
+  if (btnInstall) {
+    btnInstall.addEventListener('click', () => handleInstallUpdate(btnInstall));
+  }
+
+  const btnResolve = document.getElementById('btn-resolve-config');
+  if (btnResolve) {
+    btnResolve.addEventListener('click', () => handleResolveConfigs(btnResolve, true));
+  }
 }
 
 function setupGnomeExtensionHandlers() {
@@ -63,10 +106,14 @@ export async function loadSettingsView() {
   try {
     const settings = await invoke('load_app_settings');
     updateSettingsDisplay(settings);
+    updateUpdaterPreferencesDisplay(settings);
   } catch (error) {
     console.error('[Settings View] Failed to load settings:', error);
   }
 
+  await mountInstalledVersion();
+  renderUpdateCheckResult(cachedUpdateInfo);
+  await handleResolveConfigs(null, false);
   await refreshAutostartDisplay();
   await loadGnomeExtensionStatus();
 }
@@ -459,5 +506,416 @@ function showSettingsBanner(message, type = 'info') {
     statusTimeout = setTimeout(() => {
       banner.style.display = 'none';
     }, 6000);
+  }
+}
+
+function showUpdatesBanner(message, type = 'info') {
+  const banner = document.getElementById('updates-status-banner');
+  if (!banner) {
+    return;
+  }
+
+  if (updatesStatusTimeout) {
+    clearTimeout(updatesStatusTimeout);
+  }
+
+  banner.textContent = message;
+  banner.className = `settings-status-banner ${type}`;
+  banner.style.display = 'block';
+
+  if (type === 'success' || type === 'info') {
+    updatesStatusTimeout = setTimeout(() => {
+      banner.style.display = 'none';
+    }, 6000);
+  }
+}
+
+function updateUpdaterPreferencesDisplay(settings) {
+  if (!settings) {
+    return;
+  }
+  const setChecked = (id, val, fallback) => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.checked = typeof val === 'boolean' ? val : fallback;
+    }
+  };
+  setChecked('toggle-auto-check-updates', settings.auto_check_updates, true);
+  setChecked('toggle-auto-install-updates', settings.auto_install_updates, false);
+  setChecked('toggle-auto-resolve-config', settings.auto_resolve_config, true);
+}
+
+async function mountInstalledVersion() {
+  if (cachedUpdateInfo?.current_version) {
+    setText('update-current-version', `v${cachedUpdateInfo.current_version}`);
+    return;
+  }
+  try {
+    const ver = await getAppVersion();
+    if (ver) {
+      setText('update-current-version', `v${ver}`);
+    }
+  } catch {
+    // Ignore version lookup error when Tauri app metadata is unavailable.
+  }
+}
+
+function renderUpdateCheckResult(info) {
+  const badge = document.getElementById('update-badge');
+  const btnInstall = document.getElementById('btn-install-update');
+  const btnInstallText = document.getElementById('btn-install-update-text');
+  const btnRelease = document.getElementById('btn-open-release');
+  const notesEl = document.getElementById('update-release-notes');
+
+  if (!info) {
+    return;
+  }
+
+  setText('update-current-version', `v${info.current_version}`);
+  setText('update-latest-version', `v${info.latest_version}`);
+  setText('update-strategy', info.strategy_label || info.strategy);
+
+  if (badge) {
+    badge.className = 'extension-badge';
+    if (info.update_available) {
+      badge.classList.add('badge-warning');
+      badge.textContent = `v${info.latest_version} Available`;
+    } else {
+      badge.classList.add('badge-success');
+      badge.textContent = 'Up to Date';
+    }
+  }
+
+  if (btnRelease) {
+    if (info.release_url) {
+      btnRelease.href = info.release_url;
+      btnRelease.style.display = 'inline-flex';
+    } else {
+      btnRelease.style.display = 'none';
+    }
+  }
+
+  if (btnInstall && btnInstallText) {
+    if (info.update_available && info.can_auto_install) {
+      btnInstall.style.display = 'inline-flex';
+      btnInstallText.textContent = `Install v${info.latest_version}`;
+    } else {
+      btnInstall.style.display = 'none';
+    }
+  }
+
+  if (notesEl) {
+    const notes = (info.release_notes || '').trim();
+    if (notes) {
+      notesEl.textContent = notes;
+      notesEl.style.display = 'block';
+    } else {
+      notesEl.style.display = 'none';
+    }
+  }
+}
+
+async function runWarningAction(action, triggerBtn) {
+  await runWithState(
+    triggerBtn,
+    async () => {
+      if (action === 'power_migrate_dropin') {
+        const res = await invoke('power_migrate_dropin');
+        if (!res?.success) {
+          throw new Error(res?.error || 'Drop-in migration failed');
+        }
+        toast('TLP drop-in migrated', {
+          detail: '/etc/tlp.d/99-thinkpro-vantage.conf updated.',
+          kind: 'ok'
+        });
+      } else if (action === 'remove_local_shadow_binary') {
+        const res = await invoke('remove_local_shadow_binary');
+        if (!res?.success) {
+          throw new Error(res?.error || 'Could not remove ~/.local/bin shadow binary');
+        }
+        toast('Shadow binary removed', {
+          detail: res.data || 'Launcher will now use /usr/bin/thinkpro-vantage.',
+          kind: 'ok'
+        });
+      } else if (action === 'execute_pam_repair') {
+        const res = await invoke('execute_pam_repair');
+        if (!res?.success) {
+          throw new Error(res?.errors?.join('; ') || res?.message || 'PAM repair failed');
+        }
+        toast('PAM configuration repaired', { detail: res.message, kind: 'ok' });
+      }
+      await handleResolveConfigs(null, false);
+    },
+    { title: 'Configuration action failed' }
+  );
+}
+
+function actionButtonLabel(action) {
+  switch (action) {
+    case 'power_migrate_dropin':
+      return 'Migrate TLP Drop-In';
+    case 'remove_local_shadow_binary':
+      return 'Remove Local Shadow';
+    case 'execute_pam_repair':
+      return 'Repair PAM Config';
+    default:
+      return 'Resolve';
+  }
+}
+
+function renderConfigReport(report) {
+  const list = document.getElementById('config-health-list');
+  if (!list || !report) {
+    return;
+  }
+
+  list.replaceChildren();
+  const resolved = Array.isArray(report.resolved) ? report.resolved : [];
+  const warnings = Array.isArray(report.warnings) ? report.warnings : [];
+
+  if (resolved.length === 0 && warnings.length === 0) {
+    const okRow = document.createElement('div');
+    okRow.className = 'config-health-item is-resolved';
+    const msg = document.createElement('span');
+    msg.className = 'config-health-msg';
+    msg.textContent = 'All detected application, power, PAM, and binary path checks look healthy.';
+    okRow.appendChild(msg);
+    list.appendChild(okRow);
+    list.style.display = 'flex';
+    return;
+  }
+
+  for (const item of resolved) {
+    const row = document.createElement('div');
+    row.className = 'config-health-item is-resolved';
+    const msg = document.createElement('span');
+    msg.className = 'config-health-msg';
+    msg.textContent = `Resolved: ${item}`;
+    row.appendChild(msg);
+    list.appendChild(row);
+  }
+
+  for (const warning of warnings) {
+    const row = document.createElement('div');
+    row.className = `config-health-item ${warning.severity === 'blocking' ? 'is-blocking' : 'is-warning'}`;
+    const msg = document.createElement('span');
+    msg.className = 'config-health-msg';
+    msg.textContent = warning.message;
+    row.appendChild(msg);
+
+    if (warning.action) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn-secondary btn-small';
+      btn.textContent = actionButtonLabel(warning.action);
+      btn.addEventListener('click', () => runWarningAction(warning.action, btn));
+      row.appendChild(btn);
+    }
+    list.appendChild(row);
+  }
+
+  list.style.display = 'flex';
+}
+
+async function handleCheckForUpdates(triggerBtn) {
+  await runWithState(
+    triggerBtn,
+    async () => {
+      const res = await invoke('check_for_updates');
+      if (!res?.success || !res.data) {
+        throw new Error(res?.error || 'Update check failed');
+      }
+      cachedUpdateInfo = res.data;
+      renderUpdateCheckResult(res.data);
+
+      if (res.data.update_available) {
+        showUpdatesBanner(
+          res.data.can_auto_install
+            ? `Version v${res.data.latest_version} is ready to install via ${res.data.strategy_label}.`
+            : `Version v${res.data.latest_version} is available for manual download.`,
+          'info'
+        );
+      } else {
+        showUpdatesBanner(
+          `You are running the latest version (v${res.data.current_version}).`,
+          'success'
+        );
+      }
+
+      if (res.data.shadow_binary_warning) {
+        toast('Shadow binary detected', {
+          detail: res.data.shadow_binary_warning,
+          kind: 'warn',
+          timeout: 8000
+        });
+      }
+    },
+    { title: 'Failed to check for updates' }
+  );
+}
+
+async function handleInstallUpdate(triggerBtn) {
+  await runWithState(
+    triggerBtn,
+    async () => {
+      showUpdatesBanner(
+        'Downloading and installing update... You may be prompted for authentication.',
+        'info'
+      );
+      const res = await invoke('install_app_update');
+      if (!res?.success || !res.data) {
+        throw new Error(res?.error || 'Update installation failed');
+      }
+      const data = res.data;
+      showUpdatesBanner(data.message, 'success');
+      toast('Update installed', { detail: data.message, kind: 'ok', timeout: 8000 });
+      for (const warning of data.warnings || []) {
+        toast('Update warning', { detail: warning, kind: 'warn', timeout: 8000 });
+      }
+      const refreshed = await invoke('check_for_updates');
+      if (refreshed?.success && refreshed.data) {
+        cachedUpdateInfo = refreshed.data;
+        renderUpdateCheckResult(refreshed.data);
+      }
+    },
+    { title: 'Failed to install update' }
+  );
+}
+
+async function handleResolveConfigs(triggerBtn, allowPrivileged) {
+  const work = async () => {
+    const res = await invoke('auto_resolve_configs', { allowPrivileged });
+    if (!res?.success || !res.data) {
+      throw new Error(res?.error || 'Configuration check failed');
+    }
+    cachedConfigReport = res.data;
+    renderConfigReport(res.data);
+
+    if (triggerBtn) {
+      if (res.data.resolved.length > 0 && res.data.warnings.length === 0) {
+        showUpdatesBanner(
+          `Resolved ${res.data.resolved.length} configuration issue(s).`,
+          'success'
+        );
+      } else if (res.data.warnings.length > 0) {
+        showUpdatesBanner(
+          `Found ${res.data.warnings.length} configuration warning(s). Review details below.`,
+          'error'
+        );
+      } else {
+        showUpdatesBanner('All checked configurations are healthy.', 'success');
+      }
+    }
+  };
+
+  if (triggerBtn) {
+    await runWithState(triggerBtn, work, { title: 'Configuration check failed' });
+  } else if (cachedConfigReport) {
+    renderConfigReport(cachedConfigReport);
+  } else {
+    try {
+      await work();
+    } catch (error) {
+      console.error('[Settings View] Config health check failed:', error);
+    }
+  }
+}
+
+/**
+ * Non-blocking startup routine for auto-resolve config & auto-update check/install.
+ * Runs after `report_frontend_ready` so headless CI tests and window startup never block.
+ */
+export async function runStartupChecks() {
+  let settings = null;
+  try {
+    settings = await invoke('load_app_settings');
+    updateUpdaterPreferencesDisplay(settings);
+  } catch (error) {
+    console.warn('[Startup] Could not load settings for startup checks:', error);
+    return;
+  }
+
+  let warnedShadowViaConfig = false;
+
+  if (settings?.auto_resolve_config !== false) {
+    try {
+      const cfgRes = await invoke('auto_resolve_configs', { allowPrivileged: false });
+      if (cfgRes?.success && cfgRes.data) {
+        cachedConfigReport = cfgRes.data;
+        renderConfigReport(cfgRes.data);
+
+        for (const resolvedItem of cfgRes.data.resolved || []) {
+          toast('Configuration auto-resolved', { detail: resolvedItem, kind: 'ok', timeout: 5500 });
+        }
+
+        const warnings = cfgRes.data.warnings || [];
+        warnedShadowViaConfig = warnings.some((w) => w.action === 'remove_local_shadow_binary');
+        for (const w of warnings.slice(0, 2)) {
+          toast('Configuration warning', {
+            detail: w.message,
+            kind: w.severity === 'blocking' ? 'danger' : 'warn',
+            timeout: 8000
+          });
+        }
+        if (warnings.length > 2) {
+          toast(`${warnings.length - 2} more configuration warning(s)`, {
+            detail: 'Open Settings -> Updates & Configuration Health to inspect and resolve.',
+            kind: 'warn',
+            timeout: 7000
+          });
+        }
+      }
+    } catch (error) {
+      console.warn('[Startup] Config health check failed:', error);
+    }
+  }
+
+  if (settings?.auto_check_updates !== false) {
+    try {
+      const updRes = await invoke('check_for_updates');
+      if (updRes?.success && updRes.data) {
+        cachedUpdateInfo = updRes.data;
+        renderUpdateCheckResult(updRes.data);
+
+        if (updRes.data.shadow_binary_warning && !warnedShadowViaConfig) {
+          toast('Shadow binary warning', {
+            detail: updRes.data.shadow_binary_warning,
+            kind: 'warn',
+            timeout: 8000
+          });
+        }
+
+        if (updRes.data.update_available) {
+          if (settings.auto_install_updates && updRes.data.can_auto_install) {
+            toast(`Installing v${updRes.data.latest_version}...`, {
+              detail: `Using ${updRes.data.strategy_label}. Authentication may be requested.`,
+              kind: 'info',
+              timeout: 7000
+            });
+            const inst = await invoke('install_app_update');
+            if (inst?.success && inst.data) {
+              toast('Update installed', { detail: inst.data.message, kind: 'ok', timeout: 8000 });
+              for (const warning of inst.data.warnings || []) {
+                toast('Update warning', { detail: warning, kind: 'warn', timeout: 8000 });
+              }
+            } else {
+              toast('Auto-install failed', {
+                detail: inst?.error || 'Open Settings to install manually.',
+                kind: 'danger',
+                timeout: 8000
+              });
+            }
+          } else {
+            toast(`Update available: v${updRes.data.latest_version}`, {
+              detail: `Installed: v${updRes.data.current_version}. Open Settings to install.`,
+              kind: 'info',
+              timeout: 7000
+            });
+          }
+        }
+      }
+    } catch (error) {
+      console.warn('[Startup] Update check skipped or offline:', error);
+    }
   }
 }

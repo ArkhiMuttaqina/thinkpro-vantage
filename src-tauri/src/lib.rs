@@ -19,6 +19,7 @@ mod security;
 mod settings;
 mod system_info;
 mod terminal;
+mod updater;
 
 use tauri::{
     image::Image,
@@ -385,6 +386,11 @@ pub fn run() {
             settings::export_settings,
             settings::import_settings,
             settings::reset_settings,
+            // Updates & Config Auto-Resolve
+            updater::check_for_updates,
+            updater::install_app_update,
+            updater::remove_local_shadow_binary,
+            updater::auto_resolve_configs,
             // Fan Control
             fan_control::get_sensor_data,
             fan_control::get_fan_capability,

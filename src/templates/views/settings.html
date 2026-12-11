@@ -1,4 +1,151 @@
 <div class="settings-container">
+  <!-- App Updates & Configuration Health Section -->
+  <div class="card settings-updates-card" id="card-app-updates">
+    <div class="card-header">
+      <div class="card-icon updates-icon">
+        <svg
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+        >
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="7 10 12 15 17 10" />
+          <line x1="12" y1="15" x2="12" y2="3" />
+        </svg>
+      </div>
+      <div class="card-header-content">
+        <div class="extension-title-row">
+          <h3>Updates &amp; Configuration Health</h3>
+          <span class="extension-badge badge-neutral" id="update-badge">Not Checked</span>
+        </div>
+        <p class="card-description">
+          Checks GitHub Releases for new ThinkPro Vantage versions, installs updates for your Linux
+          package channel, and repairs invalid or legacy settings with explicit warnings.
+        </p>
+      </div>
+    </div>
+
+    <div class="extension-details-grid">
+      <div class="info-item">
+        <span class="info-label">Installed Version</span>
+        <span class="info-value mono-text" id="update-current-version">--</span>
+      </div>
+      <div class="info-item">
+        <span class="info-label">Latest Release</span>
+        <span class="info-value mono-text" id="update-latest-version">--</span>
+      </div>
+      <div class="info-item">
+        <span class="info-label">Update Channel</span>
+        <span class="info-value" id="update-strategy">Detecting...</span>
+      </div>
+    </div>
+
+    <div class="updates-preferences-grid">
+      <label class="update-pref-row" for="toggle-auto-check-updates">
+        <span class="update-pref-text">
+          <span class="update-pref-title">Auto-check updates on launch</span>
+          <span class="update-pref-desc">Check GitHub Releases silently after startup</span>
+        </span>
+        <span class="toggle-switch-small">
+          <input type="checkbox" id="toggle-auto-check-updates" />
+          <span class="toggle-slider-small"></span>
+        </span>
+      </label>
+
+      <label class="update-pref-row" for="toggle-auto-install-updates">
+        <span class="update-pref-text">
+          <span class="update-pref-title">Auto-install updates</span>
+          <span class="update-pref-desc">
+            Automatically download/install new releases when a supported updater channel is ready
+          </span>
+        </span>
+        <span class="toggle-switch-small">
+          <input type="checkbox" id="toggle-auto-install-updates" />
+          <span class="toggle-slider-small"></span>
+        </span>
+      </label>
+
+      <label class="update-pref-row" for="toggle-auto-resolve-config">
+        <span class="update-pref-text">
+          <span class="update-pref-title">Auto-resolve configuration issues</span>
+          <span class="update-pref-desc">
+            Normalize malformed local settings/fan curves and warn on TLP, PAM, or shadow conflicts
+          </span>
+        </span>
+        <span class="toggle-switch-small">
+          <input type="checkbox" id="toggle-auto-resolve-config" />
+          <span class="toggle-slider-small"></span>
+        </span>
+      </label>
+    </div>
+
+    <div id="update-release-notes" class="update-release-notes" style="display: none"></div>
+
+    <div id="config-health-list" class="config-health-list" style="display: none"></div>
+
+    <div class="btn-group">
+      <button id="btn-check-updates" class="btn-primary" type="button">
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+        >
+          <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" />
+        </svg>
+        Check for Updates
+      </button>
+
+      <button id="btn-install-update" class="btn-secondary" type="button" style="display: none">
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+        >
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="7 10 12 15 17 10" />
+          <line x1="12" y1="15" x2="12" y2="3" />
+        </svg>
+        <span id="btn-install-update-text">Install Update</span>
+      </button>
+
+      <button id="btn-resolve-config" class="btn-secondary" type="button">
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+        >
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+        </svg>
+        Check &amp; Resolve Config
+      </button>
+
+      <a
+        id="btn-open-release"
+        class="btn-secondary"
+        href="https://github.com/ArkhiMuttaqina/thinkpro-vantage/releases"
+        target="_blank"
+        rel="noopener noreferrer"
+        style="display: none"
+      >
+        View Release
+      </a>
+    </div>
+
+    <div id="updates-status-banner" class="settings-status-banner" style="display: none"></div>
+  </div>
+
   <!-- GNOME Top Bar Indicator Section -->
   <div class="card settings-extension-card" id="card-gnome-extension">
     <div class="card-header">
