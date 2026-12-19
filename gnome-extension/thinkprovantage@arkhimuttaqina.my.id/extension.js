@@ -204,6 +204,15 @@ export default class ThinkProVantageExtension extends Extension {
   }
 
   _superviseFan() {
+    // The desktop app owns fan steering when it is running: its supervisor
+    // loop, its watchdog, its curve. Writing the fan from here too made the
+    // two fight -- the app set a level, this re-asserted a stale one one
+    // second later, and the fan oscillated (the "curve jumps to 0 / fan 0
+    // then max" report). The extension keeps read-only display + watchdog
+    // re-arm for a mode only it holds (app not running).
+    if (this._appRunning()) {
+      return;
+    }
     if (!this._targetMode || this._targetMode === 'auto') {
       return;
     }
@@ -361,6 +370,18 @@ export default class ThinkProVantageExtension extends Extension {
     }
   }
 
+  _appRunning() {
+    // comm is truncated to 15 chars by the kernel: the process shows up as
+    // "thinkpro-vantag", so pgrep -x thinkpro-vantage never matched (and the
+    // --fan handoff was dead). Match the truncated comm.
+    try {
+      const [ok, stdout] = GLib.spawn_command_line_sync('pgrep -x thinkpro-vantag');
+      return ok && stdout && stdout.length > 0;
+    } catch (_err) {
+      return false;
+    }
+  }
+
   _findHelper() {
     const candidates = [
       '/usr/lib/thinkpro-vantage/thinkpro-ctl',
@@ -394,7 +415,7 @@ export default class ThinkProVantageExtension extends Extension {
     try {
       const settingsPath = GLib.build_filenamev([
         GLib.get_user_data_dir(),
-        'com.vietanhnv.thinkpro-vantage',
+        'id.arkhimuttaqina.thinkprovantage',
         'settings.json'
       ]);
       if (!GLib.file_test(settingsPath, GLib.FileTest.EXISTS)) {
@@ -437,7 +458,17 @@ export default class ThinkProVantageExtension extends Extension {
       // 1. Instant checkmark feedback in the dropdown menu
       this._updateFanMenuSelection(speed);
 
-      // 2. Direct, low-latency execution via dedicated helper
+      // 2. Delegate to the running app when there is one: it owns the
+      //    supervisor state and settings, so a direct write here would be
+      //    overwritten by its loop on the next tick. Only steer the hardware
+      //    ourselves when the app is not running.
+      const thinkproVantageBin = this._findThinkProVantageBin();
+      if (this._appRunning() && thinkproVantageBin) {
+        GLib.spawn_command_line_async(`"${thinkproVantageBin}" --fan ${speed}`);
+        this._saveSettingsFanMode(speed);
+        return;
+      }
+
       const helper = this._findHelper();
       if (helper) {
         GLib.spawn_command_line_async(`pkexec ${helper} "level ${speed}"`);
@@ -450,19 +481,6 @@ export default class ThinkProVantageExtension extends Extension {
         );
         if (speed !== 'auto') {
           GLib.spawn_command_line_async(`pkexec bash -c 'echo "watchdog 30" > /proc/acpi/ibm/fan'`);
-        }
-      }
-
-      // 3. If ThinkPro Vantage desktop app is running, notify it so its UI stays in sync
-      const thinkproVantageBin = this._findThinkProVantageBin();
-      if (thinkproVantageBin) {
-        try {
-          const [ok, stdout] = GLib.spawn_command_line_sync('pgrep -x thinkpro-vantage');
-          if (ok && stdout && stdout.length > 0) {
-            GLib.spawn_command_line_async(`"${thinkproVantageBin}" --fan ${speed}`);
-          }
-        } catch (_err) {
-          // pgrep fallback
         }
       }
 
@@ -512,8 +530,9 @@ export default class ThinkProVantageExtension extends Extension {
       this._timeoutId = null;
     }
 
-    // Cleanly restore fan to firmware automatic control on extension unload if it was being steered
-    if (this._targetMode && this._targetMode !== 'auto') {
+    // Cleanly restore fan to firmware automatic control on extension unload if it
+    // was being steered and the app is not running (the app owns the fan then).
+    if (this._targetMode && this._targetMode !== 'auto' && !this._appRunning()) {
       const helper = this._findHelper();
       if (helper) {
         GLib.spawn_command_line_async(`pkexec ${helper} "level auto"`);
