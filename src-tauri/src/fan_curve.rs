@@ -633,7 +633,19 @@ pub async fn fan_curve_background_task(app: AppHandle) {
                 // answers each write by re-spinning up, so the fan sits at its
                 // own baseline instead. That is the "70°C and the fan is 0"
                 // report: the level was not lost, it was never allowed to settle.
-                if last_applied_speed.as_deref() != Some(&target_level_str) {
+                // The bookkeeping only knows what we last wrote. Anything that
+                // moves the fan from outside (another tool, a full-speed blip,
+                // an EC quirk) leaves the hardware on a different level while
+                // the curve still believes it is steering — the fan sat on
+                // "auto" at 90°C with the UI showing Level 7. Read the hardware
+                // level every tick and treat a mismatch as a level change.
+                let hw_level = read_actual_level();
+                let hw_drifted = match &hw_level {
+                    Some(lvl) => lvl != &target_level_str,
+                    None => false,
+                };
+
+                if last_applied_speed.as_deref() != Some(&target_level_str) || hw_drifted {
                     match set_fan_speed_internal(target_level).await {
                         Ok(_) => {
                             println!(
